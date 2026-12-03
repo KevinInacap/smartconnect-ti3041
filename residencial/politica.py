@@ -38,7 +38,7 @@ def administra_vivienda(persona, vivienda):
 
 
 def intentos_visibles(user):
-    registros = Intento.objects.order_by("-fecha", "-pk")
+    registros = Intento.objects.order_by("-fecha", "-id")
     if user.is_staff:
         return registros
     persona = identidad(user)

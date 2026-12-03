@@ -3,7 +3,7 @@ from django.db.models import ProtectedError
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_view
-from rest_framework import status, viewsets
+from rest_framework import generics, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.permissions import AllowAny
@@ -63,6 +63,7 @@ class RegistrarUsuario(APIView):
 
 class MaestroViewSet(viewsets.ModelViewSet):
     lookup_value_regex = r"[0-9]+"
+    pagination_class = None
 
     def get_queryset(self):
         if getattr(self, "swagger_fake_view", False):
@@ -164,14 +165,15 @@ class ViviendaViewSet(MaestroViewSet):
 
 class SolicitarAcceso(APIView):
     @extend_schema(
-        description="Para app, envía `cerca`. Para RFID, envía `uid` desde una cuenta operadora. "
-                    "La respuesta indica la decisión en `permitido` y `motivo`.",
+        description="Registra un intento de acceso identificando siempre a la persona desde el usuario autenticado "
+                    "(o desde la credencial RFID si la cuenta es operadora). Guarda tanto permitidos como denegados.",
         request=SolicitudSerializer,
         responses={
             201: OpenApiResponse(IntentoSerializer, "Intento guardado. La decisión puede ser autorizada o denegada."),
             400: OpenApiResponse(OpenApiTypes.OBJECT, "Punto, medio o datos del medio inválidos."),
             401: SIN_SESION,
-            403: OpenApiResponse(OpenApiTypes.OBJECT, "El lector RFID requiere una cuenta operadora."),
+            403: OpenApiResponse(OpenApiTypes.OBJECT, "Usuario sin ficha de Persona o lector RFID sin rol operador."),
+            404: OpenApiResponse(OpenApiTypes.OBJECT, "El punto de acceso indicado no existe."),
         },
     )
     @transaction.atomic
@@ -179,14 +181,20 @@ class SolicitarAcceso(APIView):
         entrada = SolicitudSerializer(data=request.data)
         entrada.is_valid(raise_exception=True)
         datos = entrada.validated_data
-        punto = datos["punto"]
         medio = datos["medio"]
         persona = identidad(request.user)
-        huella = ""
-        motivo = ""
+
         if medio == "rfid":
             if not request.user.is_staff:
                 raise PermissionDenied("El lector RFID simulado requiere una cuenta de operación.")
+        elif persona is None:
+            raise PermissionDenied("El usuario autenticado no está vinculado a una Persona.")
+
+        punto = get_object_or_404(PuntoAcceso, pk=datos["punto"])
+        huella = ""
+        motivo = ""
+
+        if medio == "rfid":
             huella = Credencial.identificar(datos["uid"])
             credencial = Credencial.objects.filter(huella=huella).select_related("persona").first()
             persona = credencial.persona if credencial else None
@@ -194,25 +202,46 @@ class SolicitarAcceso(APIView):
                 motivo = "credencial_desconocida"
             elif not credencial.activa:
                 motivo = "credencial_inactiva"
-        elif persona is None:
-            motivo = "sin_persona"
-        elif not datos["cerca"]:
+
+        if not motivo and not punto.activo:
+            motivo = "punto_inactivo"
+
+        if not motivo and medio == "app" and not datos["cerca"]:
             motivo = "fuera_de_proximidad"
 
         if not motivo:
             if not terrenos_visibles(persona).filter(pk=punto.terreno_id).exists():
                 motivo = "sin_vinculo_territorial"
-            elif not PermisoPunto.objects.filter(persona=persona, punto=punto).exists():
+            elif not PermisoPunto.objects.filter(persona=persona, punto=punto, activo=True).exists():
                 motivo = "sin_permiso_punto"
-        intento = Intento.objects.create(persona=persona, punto=punto, medio=medio, huella=huella,
-                                         permitido=not motivo, motivo=motivo or "autorizado")
-        return Response(IntentoSerializer(intento).data, status=201)
+
+        intento = Intento.objects.create(
+            persona=persona,
+            punto=punto,
+            medio=medio,
+            huella=huella,
+            permitido=not motivo,
+            motivo=motivo or "autorizado",
+        )
+        return Response(IntentoSerializer(intento).data, status=status.HTTP_201_CREATED)
+
+    @extend_schema(exclude=True)
+    def put(self, request, *args, **kwargs):
+        raise PermissionDenied("El historial de accesos no puede modificarse.")
+
+    @extend_schema(exclude=True)
+    def patch(self, request, *args, **kwargs):
+        raise PermissionDenied("El historial de accesos no puede modificarse.")
+
+    @extend_schema(exclude=True)
+    def delete(self, request, *args, **kwargs):
+        raise PermissionDenied("El historial de accesos no puede eliminarse.")
 
 
-class Historial(APIView):
-    @extend_schema(
-        description="El operador ve todos los intentos. Las demás cuentas ven sus intentos propios "
-                    "y los de los terrenos que administran.",
+@extend_schema_view(
+    get=extend_schema(
+        description="Consulta paginada (10 registros por página) del historial de intentos de acceso. "
+                    "Aplica primero el alcance de permisos del usuario y luego los filtros combinables.",
         parameters=[FiltrosHistorialSerializer],
         responses={
             200: IntentoSerializer(many=True),
@@ -220,11 +249,78 @@ class Historial(APIView):
             401: SIN_SESION,
         },
     )
-    def get(self, request):
-        filtros = FiltrosHistorialSerializer(data=request.query_params)
+)
+class Historial(generics.ListAPIView):
+    serializer_class = IntentoSerializer
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return Intento.objects.none()
+        filtros = FiltrosHistorialSerializer(data=self.request.query_params)
         filtros.is_valid(raise_exception=True)
-        registros = intentos_visibles(request.user).select_related("punto")
-        campos = {"persona": "persona_id", "terreno": "punto__terreno_id", "punto": "punto_id", "fecha": "fecha__date"}
-        for campo, valor in filtros.validated_data.items():
-            registros = registros.filter(**{campos[campo]: valor})
-        return Response(IntentoSerializer(registros, many=True).data)
+        datos = filtros.validated_data
+
+        # 1. Aplicar SIEMPRE el alcance de permisos antes que cualquier filtro
+        registros = intentos_visibles(self.request.user).select_related("punto").order_by("-fecha", "-id")
+
+        # 2. Aplicar filtros combinables sin ampliar el alcance
+        if "resultado" in datos:
+            registros = registros.filter(permitido=(datos["resultado"] == "permitido"))
+        if "persona" in datos:
+            registros = registros.filter(persona_id=datos["persona"])
+        if "punto" in datos:
+            registros = registros.filter(punto_id=datos["punto"])
+        if "acceso" in datos:
+            registros = registros.filter(punto_id=datos["acceso"])
+        if "terreno" in datos:
+            registros = registros.filter(punto__terreno_id=datos["terreno"])
+        if "fecha" in datos:
+            registros = registros.filter(fecha__date=datos["fecha"])
+        if "fecha_desde" in datos:
+            registros = registros.filter(fecha__date__gte=datos["fecha_desde"])
+        if "fecha_hasta" in datos:
+            registros = registros.filter(fecha__date__lte=datos["fecha_hasta"])
+
+        return registros
+
+    @extend_schema(exclude=True)
+    def post(self, request, *args, **kwargs):
+        raise PermissionDenied("Use POST /api/accesos/solicitudes/ para registrar intentos.")
+
+    @extend_schema(exclude=True)
+    def put(self, request, *args, **kwargs):
+        raise PermissionDenied("El historial de accesos no puede modificarse.")
+
+    @extend_schema(exclude=True)
+    def patch(self, request, *args, **kwargs):
+        raise PermissionDenied("El historial de accesos no puede modificarse.")
+
+    @extend_schema(exclude=True)
+    def delete(self, request, *args, **kwargs):
+        raise PermissionDenied("El historial de accesos no puede eliminarse.")
+
+
+class HistorialDetalle(APIView):
+    @extend_schema(
+        description="Consulta el detalle de un intento visible para el usuario autenticado.",
+        responses={
+            200: IntentoSerializer,
+            401: SIN_SESION,
+            404: OpenApiResponse(OpenApiTypes.OBJECT, "El intento no existe o está fuera del alcance permitido."),
+        },
+    )
+    def get(self, request, pk):
+        intento = get_object_or_404(intentos_visibles(request.user).select_related("punto"), pk=pk)
+        return Response(IntentoSerializer(intento).data)
+
+    @extend_schema(exclude=True)
+    def put(self, request, pk):
+        raise PermissionDenied("El historial de accesos no puede modificarse.")
+
+    @extend_schema(exclude=True)
+    def patch(self, request, pk):
+        raise PermissionDenied("El historial de accesos no puede modificarse.")
+
+    @extend_schema(exclude=True)
+    def delete(self, request, pk):
+        raise PermissionDenied("El historial de accesos no puede eliminarse.")

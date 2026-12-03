@@ -161,6 +161,7 @@ class PruebaAPI(APITestCase):
         self.assertFalse(Vivienda.objects.filter(terreno=ajeno).exists())
 
     def test_accesos_e_historial(self):
+        iniciales = Intento.objects.count()
         self.autenticar("demo_trabajador")
         ruta = "/api/accesos/solicitudes/"
         app = {"punto": self.porton.pk, "medio": "app", "cerca": True}
@@ -171,6 +172,7 @@ class PruebaAPI(APITestCase):
             self.assertEqual(resultado.status_code, 201)
             self.assertEqual(resultado.data["motivo"], esperado)
             self.assertEqual(resultado.data["permitido"], esperado == "autorizado")
+            self.assertEqual(resultado.data["resultado"], "permitido" if esperado == "autorizado" else "denegado")
         self.assertEqual(self.client.post(ruta, rfid).status_code, 403)
         self.autenticar("demo_operador")
         conocido = self.client.post(ruta, rfid)
@@ -180,12 +182,14 @@ class PruebaAPI(APITestCase):
         self.assertIsNone(desconocido.data["persona"])
         self.assertEqual(desconocido.data["motivo"], "credencial_desconocida")
         self.assertEqual(len(desconocido.data["huella"]), 64)
-        self.assertEqual(Intento.objects.count(), 5)
+        self.assertEqual(Intento.objects.count(), iniciales + 5)
         filtros = {"persona": self.luz.pk, "terreno": self.norte.pk, "punto": self.porton.pk,
                    "fecha": timezone.localdate().isoformat()}
-        self.assertEqual(len(self.client.get("/api/historial/", filtros).data), 3)
+        filtrado = self.client.get("/api/historial/", filtros)
+        self.assertEqual(filtrado.data["count"], 3)
+        self.assertEqual(len(filtrado.data["results"]), 3)
         self.autenticar("demo_residente")
-        self.assertEqual(self.client.get("/api/historial/").data, [])
+        self.assertEqual(self.client.get("/api/historial/").data["results"], [])
 
     def test_arrendataria_entra_sin_administrar(self):
         vecina = Persona.objects.get(codigo="vecina")
@@ -211,10 +215,108 @@ class PruebaAPI(APITestCase):
         self.assertEqual(self.client.post("/api/accesos/solicitudes/", datos).data["motivo"], "credencial_inactiva")
 
     def test_semilla_repetible(self):
-        modelos = [Persona, Terreno, Vivienda, PuntoAcceso, Participacion, Empleo, Credencial, PermisoPunto]
+        modelos = [get_user_model(), Persona, Terreno, Vivienda, PuntoAcceso, Participacion, Empleo, Credencial, PermisoPunto, Intento]
         antes = [m.objects.count() for m in modelos]
+        self.assertGreaterEqual(Persona.objects.count(), 100)
+        self.assertGreaterEqual(Terreno.objects.count(), 100)
+        self.assertGreaterEqual(Vivienda.objects.count(), 100)
+        self.assertGreaterEqual(PuntoAcceso.objects.count(), 100)
+        self.assertGreaterEqual(Intento.objects.filter(punto__terreno=self.norte).count(), 25)
         call_command("seed_demo", stdout=StringIO())
         self.assertEqual([m.objects.count() for m in modelos], antes)
+
+    def test_solicitudes_validaciones_punto_inactivo_e_inmutabilidad(self):
+        ruta = "/api/accesos/solicitudes/"
+        self.assertEqual(self.client.post(ruta, {"punto": self.porton.pk}).status_code, 401)
+
+        sin_ficha = get_user_model().objects.create_user("usuario_sin_persona", password="ClaveTemporal99!")
+        self.autenticar(sin_ficha.username)
+        self.assertEqual(self.client.post(ruta, {"punto": self.porton.pk}, format="json").status_code, 403)
+
+        vecina = Persona.objects.get(codigo="vecina")
+        self.autenticar("demo_vecina")
+        for invalido in [{}, {"punto": "abc"}, {"punto": 0}, {"punto": 1, "acceso": 2}]:
+            self.assertEqual(self.client.post(ruta, invalido, format="json").status_code, 400)
+        self.assertEqual(self.client.post(ruta, {"punto": 999999}, format="json").status_code, 404)
+
+        # El servidor ignora persona, fecha y resultado enviados por el cliente
+        suplantado = self.client.post(
+            ruta,
+            {
+                "acceso": PuntoAcceso.objects.get(codigo="N-02").pk,
+                "persona": self.duena.pk,
+                "permitido": True,
+                "resultado": "permitido",
+                "fecha": "2020-01-01T00:00:00Z",
+            },
+            format="json",
+        )
+        self.assertEqual(suplantado.status_code, 201)
+        self.assertEqual(suplantado.data["persona"], vecina.pk)
+        self.assertFalse(suplantado.data["permitido"])
+        self.assertEqual(suplantado.data["resultado"], "denegado")
+        self.assertEqual(suplantado.data["motivo"], "sin_permiso_punto")
+
+        # Punto deshabilitado guarda intento denegado
+        inactivo = PuntoAcceso.objects.get(codigo="N-05")
+        resp_inactivo = self.client.post(ruta, {"punto": inactivo.pk}, format="json")
+        self.assertEqual(resp_inactivo.status_code, 201)
+        self.assertFalse(resp_inactivo.data["permitido"])
+        self.assertEqual(resp_inactivo.data["motivo"], "punto_inactivo")
+
+        # Usuarios comunes no pueden alterar ni eliminar el historial
+        intento_id = suplantado.data["id"]
+        for metodo in ["put", "patch", "delete"]:
+            self.assertEqual(getattr(self.client, metodo)("/api/historial/", {}).status_code, 403)
+            self.assertEqual(getattr(self.client, metodo)(f"/api/historial/{intento_id}/", {}).status_code, 403)
+        self.assertEqual(self.client.post("/api/historial/", {}).status_code, 403)
+        self.assertTrue(Intento.objects.filter(pk=intento_id).exists())
+
+    def test_historial_alcance_filtros_orden_y_paginacion(self):
+        sur = Terreno.objects.get(codigo="sur")
+        servicio = PuntoAcceso.objects.get(codigo="N-02")
+
+        # Administrador de terreno ve Parque Norte paginado (10 por página) pero NO Mirador Sur
+        self.autenticar("demo_gestora")
+        pag1 = self.client.get("/api/historial/")
+        self.assertEqual(pag1.status_code, 200)
+        self.assertEqual(pag1.data["count"], 30)
+        self.assertEqual(len(pag1.data["results"]), 10)
+        self.assertIsNotNone(pag1.data["next"])
+
+        pag2 = self.client.get("/api/historial/", {"page": 2})
+        self.assertEqual(pag2.status_code, 200)
+        self.assertEqual(len(pag2.data["results"]), 10)
+
+        # Verificar orden descendente (-fecha, -id)
+        parejas = [(fila["fecha"], fila["id"]) for fila in pag1.data["results"] + pag2.data["results"]]
+        self.assertEqual(parejas, sorted(parejas, reverse=True))
+
+        # Ningún filtro amplía el alcance a terrenos ajenos
+        ajeno = self.client.get("/api/historial/", {"terreno": sur.pk})
+        self.assertEqual(ajeno.data["count"], 0)
+        self.assertEqual(ajeno.data["results"], [])
+
+        # Filtros combinables: resultado, persona, punto/acceso y rango de fechas
+        denegados = self.client.get("/api/historial/", {"resultado": "denegado", "acceso": servicio.pk})
+        self.assertGreater(denegados.data["count"], 0)
+        self.assertTrue(all(not f["permitido"] and f["punto"] == servicio.pk for f in denegados.data["results"]))
+
+        rango = self.client.get("/api/historial/", {"fecha_desde": "2026-03-05", "fecha_hasta": "2026-03-10"})
+        self.assertEqual(rango.data["count"], 6)
+        self.assertEqual(
+            self.client.get("/api/historial/", {"fecha_desde": "2026-03-20", "fecha_hasta": "2026-03-10"}).status_code,
+            400,
+        )
+
+        # Ser propietario administrador de vivienda (demo_duena) NO otorga historial completo del terreno
+        self.autenticar("demo_duena")
+        propios_duena = self.client.get("/api/historial/")
+        self.assertTrue(all(f["persona"] == self.duena.pk for f in propios_duena.data["results"]))
+        self.assertEqual(
+            self.client.get("/api/historial/", {"persona": self.luz.pk}).data["count"],
+            0,
+        )
 
     def test_cuentas_de_aula_scarlett_entra_y_kevin_ve_el_resultado(self):
         call_command("seed_demo", aula=True, stdout=StringIO())
@@ -231,7 +333,7 @@ class PruebaAPI(APITestCase):
         url = f"/api/viviendas/{self.casa.pk}/asignaciones/"
         body = {"persona": self.luz.pk, "rol": "conviviente"}
         self.assertEqual(self.client.post(url, body).status_code, 403)
-        self.assertEqual(self.client.get("/api/historial/").data[0]["id"], intento_id)
+        self.assertEqual(self.client.get("/api/historial/").data["results"][0]["id"], intento_id)
         self.client.credentials()
         login = self.client.post("/api/token/", {"username": "aula_kevin", "password": "Kevin-Aula-TI3041!"})
         self.assertEqual(login.status_code, 200)

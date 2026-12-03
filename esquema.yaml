@@ -7,8 +7,9 @@ paths:
   /api/accesos/solicitudes/:
     post:
       operationId: accesos_solicitudes_create
-      description: Para app, envía `cerca`. Para RFID, envía `uid` desde una cuenta
-        operadora. La respuesta indica la decisión en `permitido` y `motivo`.
+      description: Registra un intento de acceso identificando siempre a la persona
+        desde el usuario autenticado (o desde la credencial RFID si la cuenta es operadora).
+        Guarda tanto permitidos como denegados.
       tags:
       - accesos
       requestBody:
@@ -22,7 +23,6 @@ paths:
           multipart/form-data:
             schema:
               $ref: '#/components/schemas/SolicitudRequest'
-        required: true
       security:
       - jwtAuth: []
       responses:
@@ -52,18 +52,47 @@ paths:
               schema:
                 type: object
                 additionalProperties: {}
-          description: El lector RFID requiere una cuenta operadora.
+          description: Usuario sin ficha de Persona o lector RFID sin rol operador.
+        '404':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: El punto de acceso indicado no existe.
   /api/historial/:
     get:
       operationId: historial_list
-      description: El operador ve todos los intentos. Las demás cuentas ven sus intentos
-        propios y los de los terrenos que administran.
+      description: Consulta paginada (10 registros por página) del historial de intentos
+        de acceso. Aplica primero el alcance de permisos del usuario y luego los filtros
+        combinables.
       parameters:
+      - in: query
+        name: acceso
+        schema:
+          type: integer
+          minimum: 1
       - in: query
         name: fecha
         schema:
           type: string
           format: date
+      - in: query
+        name: fecha_desde
+        schema:
+          type: string
+          format: date
+      - in: query
+        name: fecha_hasta
+        schema:
+          type: string
+          format: date
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
       - in: query
         name: persona
         schema:
@@ -74,6 +103,17 @@ paths:
         schema:
           type: integer
           minimum: 1
+      - in: query
+        name: resultado
+        schema:
+          enum:
+          - permitido
+          - denegado
+          type: string
+          minLength: 1
+        description: |-
+          * `permitido` - permitido
+          * `denegado` - denegado
       - in: query
         name: terreno
         schema:
@@ -88,9 +128,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Intento'
+                $ref: '#/components/schemas/PaginatedIntentoList'
           description: ''
         '400':
           content:
@@ -106,6 +144,41 @@ paths:
                 type: object
                 additionalProperties: {}
           description: El token de acceso falta, expiró o es inválido.
+  /api/historial/{id}/:
+    get:
+      operationId: historial_retrieve
+      description: Consulta el detalle de un intento visible para el usuario autenticado.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - historial
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Intento'
+          description: ''
+        '401':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: El token de acceso falta, expiró o es inválido.
+        '404':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: El intento no existe o está fuera del alcance permitido.
   /api/personas/:
     get:
       operationId: personas_list
@@ -942,6 +1015,10 @@ components:
         permitido:
           type: boolean
           readOnly: true
+        resultado:
+          allOf:
+          - $ref: '#/components/schemas/ResultadoEnum'
+          readOnly: true
         motivo:
           type: string
           readOnly: true
@@ -957,6 +1034,7 @@ components:
       - permitido
       - persona
       - punto
+      - resultado
       - terreno
     IntentoMedioEnum:
       enum:
@@ -966,6 +1044,29 @@ components:
       description: |-
         * `app` - App
         * `rfid` - RFID
+    PaginatedIntentoList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Intento'
     Participacion:
       type: object
       properties:
@@ -1029,6 +1130,9 @@ components:
           type: string
           minLength: 1
           maxLength: 100
+        activo:
+          type: boolean
+          default: true
     PatchedTerrenoRequest:
       type: object
       properties:
@@ -1100,6 +1204,9 @@ components:
         nombre:
           type: string
           maxLength: 100
+        activo:
+          type: boolean
+          default: true
       required:
       - codigo
       - id
@@ -1118,6 +1225,9 @@ components:
           type: string
           minLength: 1
           maxLength: 100
+        activo:
+          type: boolean
+          default: true
       required:
       - codigo
       - nombre
@@ -1157,6 +1267,14 @@ components:
       required:
       - password
       - username
+    ResultadoEnum:
+      enum:
+      - permitido
+      - denegado
+      type: string
+      description: |-
+        * `permitido` - permitido
+        * `denegado` - denegado
     SolicitudMedioEnum:
       enum:
       - app
@@ -1170,8 +1288,15 @@ components:
       properties:
         punto:
           type: integer
+          minimum: 1
+        acceso:
+          type: integer
+          minimum: 1
+          writeOnly: true
         medio:
-          $ref: '#/components/schemas/SolicitudMedioEnum'
+          allOf:
+          - $ref: '#/components/schemas/SolicitudMedioEnum'
+          default: app
         cerca:
           type: boolean
         uid:
@@ -1179,9 +1304,6 @@ components:
           writeOnly: true
           minLength: 1
           maxLength: 128
-      required:
-      - medio
-      - punto
     Terreno:
       type: object
       properties:

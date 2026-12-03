@@ -44,6 +44,7 @@ class PuntoAcceso(models.Model):
     terreno = models.ForeignKey(Terreno, on_delete=PROTECT, related_name="puntos")
     codigo = models.CharField(max_length=40)
     nombre = models.CharField(max_length=100)
+    activo = models.BooleanField(default=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["terreno", "codigo"], name="punto_por_terreno")]
@@ -89,6 +90,7 @@ class Credencial(models.Model):
 class PermisoPunto(models.Model):
     persona = models.ForeignKey(Persona, on_delete=PROTECT, related_name="permisos")
     punto = models.ForeignKey(PuntoAcceso, on_delete=PROTECT, related_name="permisos")
+    activo = models.BooleanField(default=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["persona", "punto"], name="permiso_punto_unico")]

@@ -72,7 +72,7 @@ class PruebasPanel(TestCase):
                 self.client.force_login(cuenta)
                 cliente_api = APIClient()
                 cliente_api.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(cuenta).access_token}")
-                ids = [fila["id"] for fila in cliente_api.get("/api/historial/").data]
+                ids = [fila["id"] for fila in cliente_api.get("/api/historial/").data["results"]]
                 pagina = self.client.get(reverse("historial-web"))
                 self.assertEqual(ids, esperados)
                 self.assertEqual([r.pk for r in pagina.context["registros"]], ids)

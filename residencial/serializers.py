@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 
 from django.contrib.auth import get_user_model
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
@@ -67,10 +68,17 @@ class ViviendaSerializer(EnTerrenoSerializer):
         fields = ["id", "terreno", "codigo", "tipo"]
 
 
+class ProximidadSimulada(serializers.BooleanField):
+    # En formularios HTML/multipart, la ausencia del campo significa «omitido».
+    default_empty_html = serializers.empty
+
+
 class PuntoSerializer(EnTerrenoSerializer):
+    activo = ProximidadSimulada(default=True, required=False)
+
     class Meta:
         model = PuntoAcceso
-        fields = ["id", "terreno", "codigo", "nombre"]
+        fields = ["id", "terreno", "codigo", "nombre", "activo"]
 
 
 class ParticipacionSerializer(serializers.ModelSerializer):
@@ -85,37 +93,77 @@ class AsignacionSerializer(serializers.Serializer):
     rol = serializers.ChoiceField(choices=[Participacion.Rol.ARRENDATARIO, Participacion.Rol.CONVIVIENTE])
 
 
-class ProximidadSimulada(serializers.BooleanField):
-    # En formularios RFID, la ausencia de este campo también significa «omitido».
-    default_empty_html = serializers.empty
-
-
 class SolicitudSerializer(serializers.Serializer):
-    punto = serializers.PrimaryKeyRelatedField(queryset=PuntoAcceso.objects.all())
-    medio = serializers.ChoiceField(choices=["app", "rfid"])
+    punto = serializers.IntegerField(min_value=1, required=False)
+    acceso = serializers.IntegerField(min_value=1, required=False, write_only=True)
+    medio = serializers.ChoiceField(choices=["app", "rfid"], default="app", required=False)
     cerca = ProximidadSimulada(required=False)
     uid = serializers.CharField(max_length=128, required=False, write_only=True)
 
     def validate(self, attrs):
-        app = attrs["medio"] == "app"
-        if app and ("cerca" not in attrs or "uid" in attrs):
-            raise serializers.ValidationError("Para app, envíe cerca y omita uid.")
-        if not app and ("uid" not in attrs or "cerca" in attrs):
-            raise serializers.ValidationError("Para RFID, envíe uid y omita cerca.")
+        if "punto" not in attrs and "acceso" not in attrs:
+            raise serializers.ValidationError({"punto": "Este campo es obligatorio."})
+        if "punto" not in attrs:
+            attrs["punto"] = attrs["acceso"]
+        elif "acceso" in attrs and attrs["acceso"] != attrs["punto"]:
+            raise serializers.ValidationError({"acceso": "Debe coincidir con el campo punto."})
+
+        app = attrs.get("medio", "app") == "app"
+        if app:
+            if "uid" in attrs:
+                raise serializers.ValidationError("Para app, omita uid.")
+            attrs.setdefault("cerca", True)
+        else:
+            if "uid" not in attrs or "cerca" in attrs:
+                raise serializers.ValidationError("Para RFID, envíe uid y omita cerca.")
         return attrs
 
 
 class IntentoSerializer(serializers.ModelSerializer):
     terreno = serializers.IntegerField(source="punto.terreno_id", read_only=True)
+    resultado = serializers.SerializerMethodField()
 
     class Meta:
         model = Intento
-        fields = ["id", "fecha", "punto", "terreno", "persona", "medio", "permitido", "motivo", "huella"]
+        fields = ["id", "fecha", "punto", "terreno", "persona", "medio", "permitido", "resultado", "motivo", "huella"]
         read_only_fields = fields
+
+    @extend_schema_field(serializers.ChoiceField(choices=["permitido", "denegado"]))
+    def get_resultado(self, obj) -> str:
+        return "permitido" if obj.permitido else "denegado"
+
+
+class ResultadoFiltroField(serializers.ChoiceField):
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            normalizado = data.strip().lower()
+            mapa = {
+                "permitido": "permitido",
+                "true": "permitido",
+                "1": "permitido",
+                "autorizado": "permitido",
+                "denegado": "denegado",
+                "false": "denegado",
+                "0": "denegado",
+            }
+            if normalizado in mapa:
+                data = mapa[normalizado]
+        return super().to_internal_value(data)
 
 
 class FiltrosHistorialSerializer(serializers.Serializer):
+    resultado = ResultadoFiltroField(choices=["permitido", "denegado"], required=False)
     persona = serializers.IntegerField(min_value=1, required=False)
-    terreno = serializers.IntegerField(min_value=1, required=False)
     punto = serializers.IntegerField(min_value=1, required=False)
+    acceso = serializers.IntegerField(min_value=1, required=False)
+    terreno = serializers.IntegerField(min_value=1, required=False)
     fecha = serializers.DateField(required=False)
+    fecha_desde = serializers.DateField(required=False)
+    fecha_hasta = serializers.DateField(required=False)
+
+    def validate(self, attrs):
+        desde = attrs.get("fecha_desde")
+        hasta = attrs.get("fecha_hasta")
+        if desde and hasta and desde > hasta:
+            raise serializers.ValidationError({"fecha_desde": "fecha_desde no puede ser posterior a fecha_hasta."})
+        return attrs

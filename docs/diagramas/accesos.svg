@@ -77,7 +77,7 @@
 <text xml:space="preserve" text-anchor="start" x="406.89" y="-227.3" font-family="Arial" font-weight="bold" font-size="15.00" fill="white">Punto de acceso</text>
 <polyline fill="none" stroke="#94a3b8" points="399.89,-214.8 399.89,-167.6 554.62,-167.6 554.62,-214.8"/>
 <text xml:space="preserve" text-anchor="start" x="407.89" y="-193.8" font-family="Arial" font-size="13.00" fill="#273950">PK &#160;id &#160;· &#160;FK &#160;terreno_id</text>
-<text xml:space="preserve" text-anchor="start" x="407.89" y="-178.2" font-family="Arial" font-size="13.00" fill="#273950">codigo &#160;· &#160;nombre</text>
+<text xml:space="preserve" text-anchor="start" x="407.89" y="-178.2" font-family="Arial" font-size="13.00" fill="#273950">codigo &#160;· &#160;nombre &#160;· &#160;activo</text>
 </g>
 <!-- permiso -->
 <g id="node4" class="node">
@@ -87,7 +87,7 @@
 <text xml:space="preserve" text-anchor="start" x="444" y="-75.3" font-family="Arial" font-weight="bold" font-size="15.00" fill="white">Permiso por punto</text>
 <polyline fill="none" stroke="#94a3b8" points="437,-62.8 437,-15.6 597.52,-15.6 597.52,-62.8"/>
 <text xml:space="preserve" text-anchor="start" x="445" y="-41.8" font-family="Arial" font-size="13.00" fill="#273950">PK &#160;id &#160;· &#160;FK &#160;persona_id</text>
-<text xml:space="preserve" text-anchor="start" x="445" y="-26.2" font-family="Arial" font-size="13.00" fill="#273950">FK &#160;punto_id</text>
+<text xml:space="preserve" text-anchor="start" x="445" y="-26.2" font-family="Arial" font-size="13.00" fill="#273950">FK &#160;punto_id &#160;· &#160;activo</text>
 </g>
 <!-- credencial -->
 <g id="node5" class="node">

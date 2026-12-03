@@ -9,7 +9,8 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from residencial.panel import historial_web
 
 from residencial.views import (
-    Historial, InicioSesion, PersonaViewSet, PuntoViewSet, RegistrarUsuario, SolicitarAcceso, TerrenoViewSet, ViviendaViewSet,
+    Historial, HistorialDetalle, InicioSesion, PersonaViewSet, PuntoViewSet, RegistrarUsuario, SolicitarAcceso,
+    TerrenoViewSet, ViviendaViewSet,
 )
 
 router = DefaultRouter()
@@ -30,6 +31,7 @@ urlpatterns = [
     path("api/token/refresh/", TokenRefreshView.as_view()),
     path("api/accesos/solicitudes/", SolicitarAcceso.as_view()),
     path("api/historial/", Historial.as_view()),
+    path("api/historial/<int:pk>/", HistorialDetalle.as_view()),
     path("api/esquema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),
     path("api/", include(router.urls)),

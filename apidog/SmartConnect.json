@@ -478,7 +478,9 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
-                  "const ids = pm.response.json().map(i => i.id);",
+                  "const cuerpo = pm.response.json();",
+                  "const filas = Array.isArray(cuerpo) ? cuerpo : cuerpo.results;",
+                  "const ids = filas.map(i => i.id);",
                   "pm.test(\"Ambos intentos quedaron registrados\", function () { pm.expect(ids).to.include.members([Number(pm.environment.get(\"alta\")), Number(pm.environment.get(\"baja\"))]); });"
                 ]
               }
