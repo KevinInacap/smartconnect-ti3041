@@ -2,6 +2,8 @@
 
 **Control de acceso residencial · TI3041 · Evaluación Sumativa 4 (Cierre SmartConnect)**
 
+**Integrantes:** Scarlett Williams · Kevin Encina
+
 API RESTful en Django + Django REST Framework para control de accesos residenciales mediante **UID (lector físico simulado)**, **aplicación móvil (JWT)** e **invitaciones temporales con código QR de un solo uso**, con permisos contextuales por rol/terreno, auditoría de duraciones, ordenamiento estable y paginación.
 
 [![Verificar API](https://github.com/KevinInacap/smartconnect-ti3041/actions/workflows/verificar.yml/badge.svg)](https://github.com/KevinInacap/smartconnect-ti3041/actions/workflows/verificar.yml)
@@ -39,7 +41,7 @@ Público (`AllowAny`), sin paginación (`HTTP 200`):
 
 ```json
 {
-  "autor": ["Scarlett Williams"],
+  "autor": ["Scarlett Williams", "Kevin Encina"],
   "asignatura": "Programación Back End",
   "proyecto": "SmartConnect",
   "descripcion": "API RESTful para control de accesos residenciales mediante UID, móvil y QR con JWT y permisos contextuales.",

@@ -419,7 +419,7 @@ class PruebaAPI(APITestCase):
         self.assertEqual(
             respuesta.data,
             {
-                "autor": ["Scarlett Williams"],
+                "autor": ["Scarlett Williams", "Kevin Encina"],
                 "asignatura": "Programación Back End",
                 "proyecto": "SmartConnect",
                 "descripcion": (

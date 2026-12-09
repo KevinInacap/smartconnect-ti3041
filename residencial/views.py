@@ -98,7 +98,7 @@ SIN_SESION = OpenApiResponse(OpenApiTypes.OBJECT, "El token de acceso falta, exp
 VIVIENDA_NO_ENCONTRADA = OpenApiResponse(OpenApiTypes.OBJECT, "La vivienda no está disponible para esta consulta.")
 
 DATOS_INFO_PROYECTO = {
-    "autor": ["Scarlett Williams"],
+    "autor": ["Scarlett Williams", "Kevin Encina"],
     "asignatura": "Programación Back End",
     "proyecto": "SmartConnect",
     "descripcion": (
