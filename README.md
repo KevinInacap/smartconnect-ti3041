@@ -1,205 +1,176 @@
 # SmartConnect
 
-**Control de acceso residencial · TI3041 · Unidad 3 · Semillas, control de accesos e historial**
+**Control de acceso residencial · TI3041 · Evaluación Sumativa 4 (Cierre SmartConnect)**
 
-Una persona puede administrar una casa en Parque Norte, arrendar un departamento en Mirador Sur y tener permiso para entrar por un único portón. SmartConnect conserva cada relación por separado para poder responder tres preguntas: quién puede asignar residentes, por dónde puede ingresar una persona y qué ocurrió en cada intento.
+API RESTful en Django + Django REST Framework para control de accesos residenciales mediante **UID (lector físico simulado)**, **aplicación móvil (JWT)** e **invitaciones temporales con código QR de un solo uso**, con permisos contextuales por rol/terreno, auditoría de duraciones, ordenamiento estable y paginación.
 
 [![Verificar API](https://github.com/KevinInacap/smartconnect-ti3041/actions/workflows/verificar.yml/badge.svg)](https://github.com/KevinInacap/smartconnect-ti3041/actions/workflows/verificar.yml)
 
-[Instalación y ejecución](#instalación-y-ejecución-local) · [Semillas idempotentes y cuentas de prueba](#semillas-idempotentes-y-cuentas-de-prueba) · [Control de accesos e historial](#control-de-accesos-e-historial-paginado) · [Modelo de datos](#modelo-de-datos) · [Referencia de la API](#referencia-de-la-api)
+[Instalación y ejecución](#instalación-y-ejecución-local) · [Información pública](#1-información-pública-del-proyecto-get-apiinfo) · [Semillas, cuentas, lectores y UIDs](#2-semillas-idempotentes-cuentas-lectores-y-credenciales-rfid) · [Tres medios de acceso](#3-tres-medios-de-control-de-acceso) · [Invitaciones QR y duración](#4-invitaciones-temporales-qr-y-duración-configurable) · [Paginación y ordenamiento](#5-paginación-y-ordenamiento-estable-en-colecciones) · [Producción y variables de entorno](#6-variables-de-entorno-y-despliegue-en-producción)
 
 ---
 
 ## Instalación y ejecución local
 
-Con **Python 3.12 o 3.13** instalado en el equipo, abre una terminal en la raíz del repositorio y ejecuta:
+Con **Python 3.12 o 3.13**, abre una terminal en la raíz del proyecto y ejecuta:
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe manage.py migrate
 .\.venv\Scripts\python.exe manage.py seed_demo
-.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000 --insecure
+.\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
 ```
 
-> En Windows también puedes iniciar con doble clic sobre [Iniciar SmartConnect.cmd](<Iniciar SmartConnect.cmd>). El flag `--insecure` permite que Django sirva localmente los archivos estáticos de Swagger y Django Admin con `DEBUG = False`.
+> Gracias a `WhiteNoise`, tanto Django Admin como Swagger sirven sus archivos estáticos automáticamente incluso con `DEBUG = False`.
 
-Rutas principales con el servidor encendido:
+Rutas principales:
 
-- **URL base para Apidog:** `http://127.0.0.1:8000`
-- **Swagger / OpenAPI interactivo:** http://127.0.0.1:8000/api/docs/
+- **Información pública:** http://127.0.0.1:8000/api/info/
+- **Documentación Swagger / OpenAPI:** http://127.0.0.1:8000/api/docs/
 - **Panel web de Historial:** http://127.0.0.1:8000/historial/
 - **Django Admin:** http://127.0.0.1:8000/admin/
 
 ---
 
-## Semillas idempotentes y cuentas de prueba
+## 1. Información pública del proyecto (`GET /api/info/`)
 
-El comando `python manage.py seed_demo` puebla datos ficticios reconocibles y relaciones válidas usando claves estables (`update_or_create` / `get_or_create`):
+Público (`AllowAny`), sin paginación (`HTTP 200`):
 
-- **100 personas** (`Persona`), **100 terrenos** (`Terreno`), **100 viviendas** (`Vivienda`) y **100 puntos de acceso** (`PuntoAcceso`).
-- **100 participaciones** en viviendas (`Participacion`), **100 permisos por punto** (`PermisoPunto`), **25 empleos** (`Empleo`) y **25 credenciales RFID** (`Credencial`).
-- **45 intentos de acceso históricos** (`Intento`): **30 intentos variados en Parque Norte** (terreno de `demo_gestora`, equivalentes a 3 páginas de 10 resultados) y **15 intentos en Mirador Sur y otros terrenos** no administrados por ella.
+```json
+{
+  "autor": ["Scarlett Williams"],
+  "asignatura": "Programación Back End",
+  "proyecto": "SmartConnect",
+  "descripcion": "API RESTful para control de accesos residenciales mediante UID, móvil y QR con JWT y permisos contextuales.",
+  "version": "1.0"
+}
+```
 
-### Cómo verificar que `seed_demo` es 100% idempotente
+---
 
-Ejecuta `seed_demo` dos veces seguidas y comprueba que los conteos permanecen idénticos sin duplicados ni errores:
+## 2. Semillas idempotentes, cuentas, lectores y credenciales RFID
+
+El comando `python manage.py seed_demo` es **100% idempotente** (`update_or_create` / `get_or_create` con claves estables). Puede ejecutarse múltiples veces seguidas sin duplicar filas ni lanzar errores:
 
 ```powershell
 .\.venv\Scripts\python.exe manage.py seed_demo
 .\.venv\Scripts\python.exe manage.py seed_demo
-.\.venv\Scripts\python.exe manage.py shell -c "from residencial.models import Persona, Terreno, Vivienda, PuntoAcceso, Participacion, PermisoPunto, Intento; print({m.__name__: m.objects.count() for m in [Persona, Terreno, Vivienda, PuntoAcceso, Participacion, PermisoPunto, Intento]})"
 ```
 
-Resultado esperado tras una, dos o más ejecuciones:
+Conteos exactos tras 1, 2 o más ejecuciones:
 
-```text
-{'Persona': 100, 'Terreno': 100, 'Vivienda': 100, 'PuntoAcceso': 100, 'Participacion': 100, 'PermisoPunto': 100, 'Intento': 45}
-```
+- `Persona`: **100** · `Terreno`: **100** · `Vivienda`: **100** · `PuntoAcceso`: **100**
+- `Participacion`: **100** · `PermisoPunto`: **100** · `Empleo`: **25**
+- `LectorDispositivo`: **4** · `CredencialRFID`: **25** · `Credencial` (legada): **25**
+- `Invitacion`: **12** · `Intento`: **45** (30 en Parque Norte + 15 en terrenos ajenos)
 
-### Cuentas de prueba locales (`seed_demo`)
+### Cuentas de prueba locales (`POST /api/token/`)
 
-| Usuario (`username`) | Contraseña (`password`) | Escenario / Rol | Vínculo territorial | Puntos autorizados (ID) | Puntos denegados para probar (ID) |
-|---|---|---|---|---|---|
-| `demo_vecina` | `Residente-TI3041!` | **a) Residente autorizada** (arrendataria de `A-01`) | Vivienda `A-01` en Parque Norte (`id=1`) | `1` (`N-01` · Portón principal) | `2` (`N-02` · Puerta de servicio, `sin_permiso_punto`), `6` (`N-05`, `punto_inactivo`) |
-| `demo_trabajador` | `Trabajador-TI3041!` | **b) Trabajadora autorizada sin vivienda** | Empleo en Parque Norte (`id=1`), **sin vivienda** | `1` (`N-01` · Portón principal) | `2` (`N-02` · Puerta de servicio, `sin_permiso_punto`), `3` (`S-01`, `sin_vinculo_territorial`) |
-| `demo_gestora` | `Gestora-TI3041!` | **c) Administradora de terreno** | Administra solo Parque Norte (`id=1`); **no** administra Mirador Sur (`id=2`) | — | `1`, `2` (`sin_permiso_punto`), `3` (`sin_vinculo_territorial`) |
-| `demo_comun` | `Comun-TI3041!` | **d) Usuario común sin autorización** | Ficha de Persona (`id=7`) sin vivienda, empleo ni permisos | Ninguno | `1` (`N-01`), `2` (`N-02`), `3` (`S-01`) (`sin_vinculo_territorial`) |
-| `demo_duena` | `Duena-TI3041!` | **e) Propietaria administradora de vivienda** (no de terreno) | `propietario_administrador` en `A-01` y arrendataria en `S-02` | `1` (`N-01` · Portón principal) | `2` (`N-02` · Puerta de servicio, `sin_permiso_punto`) |
-| `demo_admin_sur` | `AdminSur-TI3041!` | Administrador de otro terreno (Mirador Sur) | Administra Mirador Sur (`id=2`) | — | `1` (`sin_vinculo_territorial`), `3` (`sin_permiso_punto`) |
-| `demo_residente` | `VecinoSur-TI3041!` | Residente de Mirador Sur sin intentos previos | `propietario_administrador` en `S-02` (`id=2`) | Ninguno | `1` (`sin_vinculo_territorial`), `3` (`sin_permiso_punto`) |
-| `demo_operador` | `Operador-TI3041!` | Operador global del catálogo y lector RFID (`is_staff=True`) | Alcance global | Tarjeta RFID `DEMO-RFID-LUZ` en `1` | Tarjeta no registrada en `1` (`credencial_desconocida`) |
-
-> Opcionalmente, `python manage.py seed_demo --aula` habilita también las cuentas de demostración de clase `aula_scarlett` (`Scarlett-Aula-TI3041!`) y `aula_kevin` (`Kevin-Aula-TI3041!`).
-
----
-
-## Control de accesos e historial paginado
-
-### 1. Registrar intento de acceso: `POST /api/accesos/solicitudes/`
-
-Requiere `Authorization: Bearer <access>` de una cuenta vinculada a una `Persona`. El servidor identifica **siempre** a la persona desde `request.user` (ignorando cualquier `persona`, `fecha`, `permitido` o `resultado` enviado por el cliente), verifica que el punto exista (`404` si no existe) y esté habilitado (`activo=True`), evalúa permisos vigentes, guarda tanto intentos permitidos como denegados y responde `HTTP 201`:
-
-```json
-{
-  "punto": 1,
-  "medio": "app",
-  "cerca": true
-}
-```
-
-> `medio` toma `"app"` por defecto y `cerca` toma `true` si se omiten, por lo que `{"punto": 1}` (o `{"acceso": 1}`) también es válido desde Apidog.
-
-Ejemplo de respuesta `HTTP 201`:
-
-```json
-{
-  "id": 46,
-  "fecha": "2026-12-03T00:30:00-03:00",
-  "punto": 1,
-  "terreno": 1,
-  "persona": 6,
-  "medio": "app",
-  "permitido": true,
-  "resultado": "permitido",
-  "motivo": "autorizado",
-  "huella": ""
-}
-```
-
-> Nota: el campo `permitido` es booleano (`true` / `false`), `resultado` devuelve `"permitido"` o `"denegado"`, y `motivo` detalla la causa exacta (`autorizado`, `sin_permiso_punto`, `sin_vinculo_territorial`, `fuera_de_proximidad`, `punto_inactivo`, `credencial_desconocida`, `credencial_inactiva`). Cualquier intento de modificar o borrar el historial (`PUT`, `PATCH`, `DELETE` en `/api/historial/` o `/api/historial/{id}/`) responde `HTTP 403`.
-
-### 2. Consultar historial: `GET /api/historial/`
-
-El servidor aplica **primero** el alcance de permisos del usuario autenticado (ningún filtro puede ampliar lo que el usuario tiene derecho a ver), luego los filtros combinables, ordena del más reciente al más antiguo desempatando por ID (`order_by("-fecha", "-id")`) y pagina de **10 en 10** (`PageNumberPagination`, `PAGE_SIZE = 10`).
-
-- **Residente o trabajador (`demo_vecina`, `demo_trabajador`, `demo_comun`):** solo ve sus propios intentos.
-- **Propietario administrador de vivienda (`demo_duena`):** solo ve sus propios intentos (administrar una vivienda **no** otorga acceso al historial del terreno).
-- **Administrador de terreno (`demo_gestora`):** ve únicamente los intentos de los terrenos que administra (`Parque Norte`, sin acceso a `Mirador Sur`).
-- **Operador (`demo_operador`):** lectura global.
-
-#### Query params exactos disponibles en `GET /api/historial/`
-
-| Query param | Tipo / Valores aceptados | Descripción | Ejemplo en Apidog |
+| Usuario (`username`) | Contraseña (`password`) | Rol / Escenario | Autoridad y alcance |
 |---|---|---|---|
-| `page` | Entero (`>= 1`) | Número de página (10 resultados por página) | `?page=2` |
-| `resultado` | `permitido` o `denegado` (también `true` / `false`) | Filtra por decisión del intento | `?resultado=denegado` |
-| `persona` | Entero (`>= 1`) | Filtra por ID de `Persona` dentro del alcance visible | `?persona=6` |
-| `punto` | Entero (`>= 1`) | Filtra por ID de `PuntoAcceso` | `?punto=1` |
-| `acceso` | Entero (`>= 1`) | Alias equivalente de `punto` por comodidad | `?acceso=2` |
-| `terreno` | Entero (`>= 1`) | Filtra por ID de `Terreno` | `?terreno=1` |
-| `fecha_desde` | Fecha `AAAA-MM-DD` | Límite inferior inclusivo (hora de Chile continental) | `?fecha_desde=2026-03-05` |
-| `fecha_hasta` | Fecha `AAAA-MM-DD` | Límite superior inclusivo (hora de Chile continental) | `?fecha_hasta=2026-03-20` |
-| `fecha` | Fecha `AAAA-MM-DD` | Filtra por un día exacto | `?fecha=2026-03-10` |
+| `demo_duena` | `Duena-TI3041!` | **Propietaria administradora de vivienda (`A-01`)** | Autorizada en `punto 1`; **puede emitir invitaciones QR en `punto 1`** y asignar residentes en `A-01`. Solo ve sus propios intentos e invitaciones. |
+| `demo_gestora` | `Gestora-TI3041!` | **Administradora de terreno (`Parque Norte`, `id=1`)** | Administra `Parque Norte`, emite invitaciones, descarga QRs y **configura duraciones** (`terreno` e `invitacion`). No tiene acceso a `Mirador Sur` (`id=2`). |
+| `demo_vecina` | `Residente-TI3041!` | **Residente autorizada** (arrendataria en `A-01`) | Entra por `punto 1`, recibe rechazo en `punto 2`, **no** puede emitir invitaciones (`403`). |
+| `demo_trabajador` | `Trabajador-TI3041!` | **Trabajadora autorizada sin vivienda** | Empleo en `Parque Norte`, entra por `punto 1`, recibe rechazo en `punto 2`, **no** puede emitir invitaciones (`403`). |
+| `demo_comun` | `Comun-TI3041!` | **Usuario común sin autorización** | Sin vivienda, empleo ni permisos. |
+| `demo_admin_sur` | `AdminSur-TI3041!` | **Administrador de `Mirador Sur` (`id=2`)** | Administra `Mirador Sur` (aislamiento cruzado frente a `demo_gestora`). |
+| `demo_operador` | `Operador-TI3041!` | **Operador global (`is_staff=True`)** | Gestión global de catálogos y lectura global. |
 
-Ejemplo combinando filtros y paginación:
+### Dispositivos lectores simulados (`POST /api/accesos/uid/`)
 
-```text
-GET http://127.0.0.1:8000/api/historial/?resultado=permitido&punto=1&fecha_desde=2026-03-01&fecha_hasta=2026-03-30&page=2
-```
+| Punto de acceso (`acceso`) | Nombre del lector | Cabecera `X-Lector-Token` | Estado |
+|---|---|---|---|
+| **`1`** (`N-01` · Portón principal, Parque Norte) | `Lector Portón Principal N-01` | `LECTOR-NORTE-P1-TOKEN-2026` | Activo |
+| **`2`** (`N-02` · Puerta de servicio, Parque Norte) | `Lector Puerta Servicio N-02` | `LECTOR-NORTE-P2-TOKEN-2026` | Activo |
+| **`3`** (`S-01` · Vestíbulo, Mirador Sur) | `Lector Vestíbulo Sur S-01` | `LECTOR-SUR-P3-TOKEN-2026` | Activo |
+| **`6`** (`N-05` · Portón mantención norte) | `Lector Mantención N-05` | `LECTOR-NORTE-INACTIVO-2026` | Inactivo (`401`) |
 
----
+### Credenciales RFID de prueba (`CredencialRFID`)
 
-## Modelo de datos
-
-El ER de la implementación se divide en dos vistas que comparten **Persona** y **Terreno**. Las etiquetas indican las cardinalidades. **PK** identifica la clave primaria, **FK** una referencia y **UQ** una restricción de unicidad.
-
-### Residencia y administración
-
-![Diagrama ER de cuentas, personas, terrenos, viviendas, empleos y participaciones](docs/diagramas/residencia.svg)
-
-Cada vivienda pertenece a un solo terreno. Una persona puede administrar varios terrenos y cada terreno tiene una administradora o administrador responsable. La relación muchos a muchos entre persona y vivienda se materializa en **Participación**. El par persona–vivienda es único y su rol puede ser propietario administrador, propietario, arrendatario o conviviente. **Empleo** conserva el vínculo laboral aunque la persona carezca de vivienda.
-
-### Autorización y trazabilidad
-
-![Diagrama ER de credenciales RFID, permisos por punto e intentos de acceso](docs/diagramas/accesos.svg)
-
-Cada punto pertenece a un terreno e incluye el indicador booleano `activo` para habilitar o deshabilitar el acceso físico. **Permiso por punto** vincula una persona con un punto concreto e incorpora `activo` para controlar su vigencia. La autorización requiere un vínculo territorial vigente (residencia, empleo o administración) y un permiso activo para ese punto.
-
-```mermaid
-flowchart TD
-    JWT["Solicitud POST /api/accesos/solicitudes/"] --> T{"¿Token JWT válido?"}
-    T -->|No| R401["401 · requiere sesión"]
-    T -->|Sí| P{"¿Usuario vinculado a Persona?"}
-    P -->|No| R403["403 · requiere ficha de Persona"]
-    P -->|Sí| E{"¿Existe el PuntoAcceso?"}
-    E -->|No| R404["404 · punto no existe"]
-    E -->|Sí| H{"¿Punto activo?"}
-    H -->|No| D["201 · Guardar intento denegado"]
-    H -->|Sí| C{"¿Proximidad válida?"}
-    C -->|No| D
-    C -->|Sí| V{"¿Vínculo con el terreno<br/>(vivienda, empleo o admin)?"}
-    V -->|No| D
-    V -->|Sí| G{"¿PermisoPunto activo<br/>para persona y punto?"}
-    G -->|No| D
-    G -->|Sí| A["201 · Guardar intento permitido"]
-    classDef ok fill:#e0f4ee,stroke:#186556,color:#143c33
-    classDef stop fill:#fff0eb,stroke:#9a402a,color:#632d20
-    class A ok
-    class R401,R403,R404,D stop
-```
-
-Fuentes editables de los diagramas y migraciones: [residencia.dot](docs/diagramas/residencia.dot), [accesos.dot](docs/diagramas/accesos.dot), [0001_initial.py](residencial/migrations/0001_initial.py) y [0002_permisopunto_activo_puntoacceso_activo.py](residencial/migrations/0002_permisopunto_activo_puntoacceso_activo.py).
+| `uid` | Titular | Estado | Resultado esperado |
+|---|---|---|---|
+| `UID-ACTIVA-VECINA` | `demo_vecina` | `activa` | **Permitido** en `acceso: 1` (`autorizado`); **Denegado** en `acceso: 2` (`sin_permiso_punto`). |
+| `UID-ACTIVA-TRABAJADOR` | `demo_trabajador` | `activa` | **Permitido** en `acceso: 1` (`autorizado`, sin vivienda); **Denegado** en `acceso: 2`. |
+| `UID-BLOQUEADA-001` | `demo_vecina` | `bloqueada` | **Denegado** en `acceso: 1` (`credencial_bloqueada`). |
+| `UID-INACTIVA-001` | `demo_duena` | `inactiva` | **Denegado** en `acceso: 1` (`credencial_inactiva`). |
+| `UID-SIN-PERMISO-P2` | Residente catálogo Norte | `activa` | **Denegado** en `acceso: 2` (`sin_permiso_punto`). |
+| `UID-NO-REGISTRADA` | *(Ninguno)* | — | **Denegado** con `persona: null` (`uid_desconocido`). |
 
 ---
 
-## Referencia de la API
+## 3. Tres medios de control de acceso
 
-El registro y el inicio de sesión son públicos. Las rutas de negocio requieren `Authorization: Bearer <access>`.
+1. **Lector físico UID — `POST /api/accesos/uid/`**
+   - Sin JWT de residente (un JWT de residente **no** autentica este endpoint). Exige cabecera `X-Lector-Token` de un `LectorDispositivo` activo (`401` si falta o es inválido; `404` si el `acceso` no existe; `403` si el lector pertenece a otra puerta).
+   - Cuerpo: `{"uid": "UID-ACTIVA-VECINA", "acceso": 1}`. Responde `HTTP 201` guardando siempre el intento.
 
-| Ruta bajo `/api/` | Alcance |
-|---|---|
-| `usuarios/` | `POST` crea una cuenta estándar con `username` y `password`. |
-| `token/` y `token/refresh/` | `POST` inicia sesión o renueva el access JWT. |
-| `personas/` | El operador gestiona el catálogo. Cada persona puede consultar su propia ficha. |
-| `terrenos/` | El operador mantiene los terrenos. Administradores, residentes y trabajadores consultan los vinculados. |
-| `viviendas/` | El operador y el administrador del terreno mantienen viviendas. Los residentes consultan las que les corresponden. |
-| `puntos-acceso/` | El operador y el administrador del terreno mantienen los puntos (`codigo`, `nombre`, `activo`). Las personas vinculadas ven los de su terreno. |
-| `viviendas/{id}/asignaciones/` | `POST` asigna un rol (`arrendatario` o `conviviente`). `GET` devuelve los vínculos visibles. |
-| `accesos/solicitudes/` | `POST` registra intento de acceso identificando a la persona desde `request.user` (o `uid` RFID desde cuenta operadora). |
-| `historial/` y `historial/{id}/` | `GET` consulta el historial paginado (`PAGE_SIZE = 10`) con filtros combinables y alcance estricto. Métodos de escritura devuelven `403`. |
+2. **Aplicación móvil — `POST /api/accesos/movil/`** *(y compatible `POST /api/accesos/solicitudes/`)*
+   - Requiere `Authorization: Bearer <access>`. La persona se obtiene siempre desde `request.user`.
+   - Cuerpo: `{"acceso": 1}` (acepta `"punto"` como alias y `"cerca": true` opcional). Responde `HTTP 201`.
 
-## Pruebas automatizadas
+3. **Invitación QR de un solo uso — `POST /api/accesos/invitacion/`** *(público con throttling `30/min`)*
+   - Cuerpo: `{"codigo_qr": "...", "acceso": 1}`.
+   - Usa `transaction.atomic()` + `select_for_update()` (junto a SQLite `IMMEDIATE`) para impedir doble canje concurrente.
+   - Si el código es desconocido, vencido, revocado, ya utilizado o de otra puerta (la puerta incorrecta **no consume** la invitación), registra intento denegado (`201`) **sin exponer datos personales del invitado** y sin almacenar nunca el `codigo_qr` completo en `Intento`.
+   - Si es válido, marca `utilizada`, registra el intento permitido y devuelve `201` con `intento_id`, `resultado: "permitido"`, `motivo: "Invitación vigente"`, `persona: {"nombre": "...", "tipo": "invitado"}`, `acceso: {"id": ..., "nombre": "..."}` e `invitacion_estado: "utilizada"`.
+   - **Consulta opcional sin consumo:** `POST /api/accesos/invitacion/vigencia/` con `{"codigo_qr": "..."}`.
+
+---
+
+## 4. Invitaciones temporales, QR y duración configurable
+
+- **`POST /api/invitaciones/` (JWT):** crea invitación para `{"nombre_invitado": "Camila Soto", "acceso": 1}`. Solo `propietario_administrador` con permiso activo en ese acceso (ej. `demo_duena` en `acceso: 1`) o el administrador del terreno (`demo_gestora`). Rechaza con `400` si el cliente intenta imponer `duracion_minutos` o `vence_en`. Devuelve `201` con `id`, `nombre_invitado`, `acceso`, `duracion_minutos`, `vence_en`, `link_qr` y `codigo_qr`.
+- **`GET /api/invitaciones/<id>/qr/` (JWT):** devuelve imagen PNG real (`image/png`) generada con `qrcode` + `Pillow` que codifica exactamente `codigo_qr`. Solo accesible para el solicitante y el administrador del terreno (`403` para cualquier otro usuario autenticado).
+- **`PATCH /api/terrenos/<id>/duracion-invitaciones/` (JWT):** exclusivo del administrador de ese terreno (`demo_gestora` en `terreno 1`). Valida entero entre `5` y `1440` minutos, actualiza `duracion_invitacion_minutos` para futuras invitaciones y guarda trazabilidad en `AuditoriaDuracion`.
+- **`PATCH /api/invitaciones/<id>/duracion/` (JWT):** exclusivo del administrador del terreno sobre invitaciones `vigentes` (`400` si ya fue utilizada, revocada o vencida). Recalcula `vence_en` manteniendo `emitida_en` y `codigo_qr` intactos, y guarda registro en `AuditoriaDuracion`.
+- **`POST /api/invitaciones/<id>/revocar/` (JWT):** permitido solo al solicitante de su invitación o al administrador del terreno (`403` a terceros). Marca la invitación como `revocada`.
+
+---
+
+## 5. Paginación y ordenamiento estable en colecciones
+
+Todas las colecciones usan `PageNumberPagination` (`PAGE_SIZE = 10`, parámetro `?page=1`, `?page=2`, …) y `OrdenEstableFilter` (`OrderingFilter` con desempate automático por `id` / `-id`):
+
+| Endpoint de colección | Campos soportados en `?ordering=` (prefijo `-` para descendente) | Orden por defecto |
+|---|---|---|
+| `GET /api/personas/` | `id`, `codigo`, `nombre` (ej. `?ordering=nombre`, `?ordering=-nombre`) | `id` |
+| `GET /api/terrenos/` | `id`, `codigo`, `nombre`, `duracion_invitacion_minutos` | `id` |
+| `GET /api/viviendas/` | `id`, `codigo`, `tipo`, `terreno` | `id` |
+| `GET /api/puntos-acceso/` | `id`, `codigo`, `nombre`, `activo`, `terreno` | `id` |
+| `GET /api/credenciales/` | `id`, `uid`, `estado`, `creada_en`, `persona` | `id` |
+| `GET /api/invitaciones/` | `id`, `nombre_invitado`, `estado`, `emitida_en`, `vence_en`, `duracion_minutos`, `acceso` | `-emitida_en, -id` |
+| `GET /api/historial/` | `id`, `fecha`, `permitido`, `medio`, `motivo`, `punto`, `persona` | `-fecha, -id` |
+
+Filtros adicionales combinables en `GET /api/historial/`: `resultado` (`permitido`/`denegado`), `medio` (`uid`, `movil`, `qr`, `app`, `rfid`), `persona`, `punto` (o `acceso`), `terreno`, `fecha`, `fecha_desde`, `fecha_hasta` y `page`.
+
+Las rutas y recursos inexistentes devuelven respuestas JSON limpias con `DEBUG = False` mediante `handler404` y `handler500` en [config/urls.py](config/urls.py).
+
+---
+
+## 6. Variables de entorno y despliegue en producción
+
+Copia [.env.example](.env.example) a `.env` (nunca versionado) y define los valores reales:
+
+| Variable | Uso | Valor local por defecto |
+|---|---|---|
+| `SECRET_KEY` | Clave criptográfica de Django y firma HMAC | Generada localmente en `.local-secret` |
+| `DEBUG` | Modo depuración (`True` / `False`) | `False` |
+| `ALLOWED_HOSTS` | Lista separada por comas de hosts permitidos | `127.0.0.1,localhost,[::1]` |
+| `CSRF_TRUSTED_ORIGINS` | Orígenes confiables para CSRF | `http://127.0.0.1:8000,http://localhost:8000` |
+| `SECURE_PROXY_SSL_HEADER` | Cabecera TLS detrás de proxy inverso | `HTTP_X_FORWARDED_PROTO,https` |
+| `SMARTCONNECT_DB` | Ruta de la base SQLite | `db.sqlite3` |
+| `SMARTCONNECT_QR_THROTTLE` | Límite de tasa en canje/vigencia QR | `30/min` |
+
+Ejecución en producción Linux con **Gunicorn** + **WhiteNoise**:
+
+```bash
+python manage.py migrate --noinput
+python manage.py collectstatic --noinput
+gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2
+```
+
+## Verificación automatizada
 
 ```powershell
 .\.venv\Scripts\python.exe manage.py test -v 2

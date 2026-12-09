@@ -1,5 +1,5 @@
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
@@ -9,8 +9,11 @@ from django.db import transaction
 
 from residencial.models import (
     Credencial,
+    CredencialRFID,
     Empleo,
     Intento,
+    Invitacion,
+    LectorDispositivo,
     Participacion,
     PermisoPunto,
     Persona,
@@ -20,6 +23,10 @@ from residencial.models import (
 )
 
 ZONA_CHILE = ZoneInfo("America/Santiago")
+
+TOKEN_LECTOR_PUNTO_1 = "LECTOR-NORTE-P1-TOKEN-2026"
+TOKEN_LECTOR_PUNTO_2 = "LECTOR-NORTE-P2-TOKEN-2026"
+TOKEN_LECTOR_PUNTO_3 = "LECTOR-SUR-P3-TOKEN-2026"
 
 CUENTAS_DEMO = [
     ("operador", "Alex Operaciones", "demo_operador", "Operador-TI3041!", True),
@@ -36,7 +43,7 @@ NOMBRES_CATALOGO = [
     "Camila", "Sebastián", "Valentina", "Matías", "Francisca", "Benjamín",
     "Catalina", "Vicente", "Javiera", "Martín", "Fernanda", "Joaquín",
     "Constanza", "Diego", "Antonia", "Nicolás", "Isidora", "Tomás",
-    "florencia".capitalize(), "Lucas", "Sofía", "Gabriel", "josefa".capitalize(), "Ignacio",
+    "Florencia", "Lucas", "Sofía", "Gabriel", "Josefa", "Ignacio",
 ]
 
 APELLIDOS_CATALOGO = [
@@ -99,8 +106,28 @@ def registrar_intento_historico(*, persona, punto, medio, huella, permitido, mot
     return nuevo, True
 
 
+def registrar_invitacion_historica(*, codigo_qr, solicitante, nombre_invitado, acceso, duracion, emitida, estado):
+    vence = emitida + timedelta(minutes=duracion)
+    usada = emitida + timedelta(minutes=10) if estado == Invitacion.Estado.UTILIZADA else None
+    inv, creada = Invitacion.objects.get_or_create(
+        codigo_qr=codigo_qr,
+        defaults={
+            "solicitante": solicitante,
+            "nombre_invitado": nombre_invitado,
+            "acceso": acceso,
+            "duracion_minutos": duracion,
+            "vence_en": vence,
+            "estado": estado,
+            "usada_en": usada,
+        },
+    )
+    if creada:
+        Invitacion.objects.filter(pk=inv.pk).update(emitida_en=emitida, vence_en=vence, usada_en=usada)
+    return inv, creada
+
+
 class Command(BaseCommand):
-    help = "Puebla ~100 registros idempotentes por tabla maestra, cuentas de evaluación e historial inicial."
+    help = "Puebla ~100 registros idempotentes por tabla maestra, lectores, credenciales RFID, invitaciones e historial."
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -137,11 +164,19 @@ class Command(BaseCommand):
         # 2. Terrenos: 100 registros (norte administrado por gestora; sur y demás por otros administradores)
         norte, _ = Terreno.objects.update_or_create(
             codigo="norte",
-            defaults={"nombre": "Parque Norte", "administrador": personas["gestora"]},
+            defaults={
+                "nombre": "Parque Norte",
+                "administrador": personas["gestora"],
+                "duracion_invitacion_minutos": 30,
+            },
         )
         sur, _ = Terreno.objects.update_or_create(
             codigo="sur",
-            defaults={"nombre": "Mirador Sur", "administrador": personas["admin-sur"]},
+            defaults={
+                "nombre": "Mirador Sur",
+                "administrador": personas["admin-sur"],
+                "duracion_invitacion_minutos": 30,
+            },
         )
         terrenos_extra = []
         for indice in range(3, 101):
@@ -150,7 +185,11 @@ class Command(BaseCommand):
             encargado = personas_catalogo[(indice - 3) % 40]
             terreno_item, _ = Terreno.objects.update_or_create(
                 codigo=codigo,
-                defaults={"nombre": f"{prefijo} {indice:03d}", "administrador": encargado},
+                defaults={
+                    "nombre": f"{prefijo} {indice:03d}",
+                    "administrador": encargado,
+                    "duracion_invitacion_minutos": 30,
+                },
             )
             terrenos_extra.append(terreno_item)
 
@@ -242,7 +281,8 @@ class Command(BaseCommand):
             )
             puntos_catalogo.append(pto)
 
-        # 5. Participaciones en viviendas: 100 registros (preservando vínculos exactos de las cuentas de prueba)
+        # 5. Participaciones en viviendas: 100 registros
+        # demo_duena es propietario_administrador de A-01 -> tiene autoridad para crear invitaciones en punto 1
         for codigo, vivienda, rol in [
             ("duena", casa, Participacion.Rol.ADMIN),
             ("vecina", casa, Participacion.Rol.ARRENDATARIO),
@@ -278,14 +318,13 @@ class Command(BaseCommand):
             terreno_emp = sur if idx < 4 else terrenos_extra[idx - 4]
             Empleo.objects.get_or_create(persona=ficha_emp, terreno=terreno_emp)
 
-        # 7. Permisos por punto: 100 registros
+        # 7. Permisos por punto: 100 registros (demo_duena, demo_trabajador y demo_vecina activos en punto 1)
         for codigo in ["duena", "trabajador", "vecina"]:
             PermisoPunto.objects.update_or_create(
                 persona=personas[codigo],
                 punto=principal,
                 defaults={"activo": True},
             )
-        # Residentes de Parque Norte extra (personas_catalogo[0..7]) autorizados en N-01 y N-03
         for idx in range(8):
             PermisoPunto.objects.update_or_create(
                 persona=personas_catalogo[idx],
@@ -297,14 +336,12 @@ class Command(BaseCommand):
                 punto=peatonal_norte,
                 defaults={"activo": True},
             )
-        # Residentes de Mirador Sur extra (personas_catalogo[8..15]) autorizados en S-01
         for idx in range(8, 16):
             PermisoPunto.objects.update_or_create(
                 persona=personas_catalogo[idx],
                 punto=vestibulo_sur,
                 defaults={"activo": True},
             )
-        # Catálogo restante hasta alcanzar 100 permisos activos
         for idx in range(73):
             ficha_perm = personas_catalogo[16 + (idx % 76)]
             pto_perm = puntos_catalogo[idx]
@@ -314,7 +351,46 @@ class Command(BaseCommand):
                 defaults={"activo": True},
             )
 
-        # 8. Credenciales RFID
+        # 8. Lectores simulados (LectorDispositivo) con X-Lector-Token conocidos
+        for token_plano, pto_lector, nombre_lector, estado_lector in [
+            (TOKEN_LECTOR_PUNTO_1, principal, "Lector Portón Principal N-01", True),
+            (TOKEN_LECTOR_PUNTO_2, servicio, "Lector Puerta Servicio N-02", True),
+            (TOKEN_LECTOR_PUNTO_3, vestibulo_sur, "Lector Vestíbulo Sur S-01", True),
+            ("LECTOR-NORTE-INACTIVO-2026", mantencion_norte, "Lector Mantención N-05", False),
+        ]:
+            LectorDispositivo.objects.update_or_create(
+                clave_dispositivo=LectorDispositivo.hash_token(token_plano),
+                defaults={"acceso": pto_lector, "nombre": nombre_lector, "activo": estado_lector},
+            )
+
+        # 9. Credenciales RFID para endpoint /api/accesos/uid/ y colección /api/credenciales/ (25 registros)
+        for uid_demo, pers_demo, estado_demo in [
+            ("UID-ACTIVA-TRABAJADOR", personas["trabajador"], CredencialRFID.Estado.ACTIVA),
+            ("UID-ACTIVA-VECINA", personas["vecina"], CredencialRFID.Estado.ACTIVA),
+            ("UID-BLOQUEADA-001", personas["vecina"], CredencialRFID.Estado.BLOQUEADA),
+            ("UID-INACTIVA-001", personas["duena"], CredencialRFID.Estado.INACTIVA),
+            ("UID-SIN-PERMISO-P2", personas_catalogo[0], CredencialRFID.Estado.ACTIVA),
+        ]:
+            CredencialRFID.objects.update_or_create(
+                uid=uid_demo,
+                defaults={"persona": pers_demo, "estado": estado_demo},
+            )
+        estados_ciclo = [
+            CredencialRFID.Estado.ACTIVA,
+            CredencialRFID.Estado.ACTIVA,
+            CredencialRFID.Estado.BLOQUEADA,
+            CredencialRFID.Estado.INACTIVA,
+        ]
+        for idx in range(20):
+            CredencialRFID.objects.update_or_create(
+                uid=f"UID-CATALOGO-{idx + 1:03d}",
+                defaults={
+                    "persona": personas_catalogo[idx + 1],
+                    "estado": estados_ciclo[idx % len(estados_ciclo)],
+                },
+            )
+
+        # Credenciales legadas por huella HMAC (compatibilidad con /api/accesos/solicitudes/)
         Credencial.objects.update_or_create(
             huella=Credencial.identificar("DEMO-RFID-LUZ"),
             defaults={"persona": personas["trabajador"], "activa": True},
@@ -325,7 +401,25 @@ class Command(BaseCommand):
                 defaults={"persona": personas_catalogo[idx], "activa": idx != 23},
             )
 
-        # 9. Cuentas opcionales de aula (--aula)
+        # 10. Invitaciones de ejemplo idempotentes (12 registros en Parque Norte -> 2 páginas en /api/invitaciones/)
+        estados_inv = [
+            Invitacion.Estado.UTILIZADA,
+            Invitacion.Estado.VENCIDA,
+            Invitacion.Estado.REVOCADA,
+        ]
+        for idx in range(1, 13):
+            instante_emision = datetime(2026, 3, idx, 10 + (idx % 6), 15, 0, tzinfo=ZONA_CHILE)
+            registrar_invitacion_historica(
+                codigo_qr=f"SEED_QR_DEMO_NORTE_{idx:03d}_TOKEN_FIJO_IDEMPOTENTE",
+                solicitante=personas["duena"] if idx % 2 == 1 else personas["gestora"],
+                nombre_invitado=f"Invitado Demo {idx:02d}",
+                acceso=principal,
+                duracion=30,
+                emitida=instante_emision,
+                estado=estados_inv[idx % len(estados_inv)],
+            )
+
+        # 11. Cuentas opcionales de aula (--aula)
         if options["aula"]:
             kevin, creado = cuenta_con_ficha(
                 "aula-kevin", "Kevin (aula)", "aula_kevin", "Kevin-Aula-TI3041!", staff=True
@@ -362,8 +456,7 @@ class Command(BaseCommand):
             )
             self.stdout.write("Cuentas de clase: aula_kevin (operador) y aula_scarlett (arrendataria).")
 
-        # 10. Historial determinista e idempotente:
-        # 30 intentos en Parque Norte (terreno de demo_gestora -> 3 páginas de 10)
+        # 12. Historial determinista e idempotente (30 en Parque Norte + 15 en terrenos ajenos = 45 intentos)
         plantilla_norte = [
             (personas["vecina"], principal, "app", "", True, "autorizado"),
             (personas["vecina"], servicio, "app", "", False, "sin_permiso_punto"),
@@ -408,7 +501,6 @@ class Command(BaseCommand):
                 fecha=instante,
             )
 
-        # 15 intentos en Mirador Sur y otros terrenos (NO administrados por demo_gestora)
         plantilla_ajenos = [
             (personas_catalogo[8], vestibulo_sur, "app", "", True, "autorizado"),
             (personas_catalogo[9], vestibulo_sur, "app", "", True, "autorizado"),
@@ -447,6 +539,9 @@ class Command(BaseCommand):
                 f"{Terreno.objects.count()} terrenos, "
                 f"{Vivienda.objects.count()} viviendas, "
                 f"{PuntoAcceso.objects.count()} puntos, "
+                f"{CredencialRFID.objects.count()} credenciales RFID, "
+                f"{LectorDispositivo.objects.count()} lectores, "
+                f"{Invitacion.objects.count()} invitaciones, "
                 f"{Intento.objects.count()} intentos."
             )
         )
