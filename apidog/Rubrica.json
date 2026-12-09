@@ -216,11 +216,12 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
-                  "const norte = pm.response.json().find(f => f.codigo === \"norte\");",
+                  "const filasTerreno = Array.isArray(pm.response.json()) ? pm.response.json() : pm.response.json().results;",
+                  "const norte = filasTerreno.find(f => f.codigo === \"norte\");",
                   "pm.test(\"Existe el terreno de la semilla\", function () { pm.expect(norte).to.exist; });",
                   "pm.environment.set(\"norte\", norte.id);",
                   "pm.environment.set(\"gestora\", norte.administrador);",
-                  "const sur = pm.response.code === 200 && pm.response.json().find(f => f.codigo === \"sur\");",
+                  "const sur = pm.response.code === 200 && filasTerreno.find(f => f.codigo === \"sur\");",
                   "pm.test(\"El operador ve Mirador Sur\", function () { pm.expect(sur && sur.id).to.be.a(\"number\"); });",
                   "if (sur) pm.environment.set(\"sur\", sur.id);"
                 ]
@@ -256,10 +257,11 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
-                  "const casa = pm.response.json().find(f => f.codigo === \"A-01\" && f.terreno === Number(pm.environment.get(\"norte\")));",
+                  "const filasVivienda = Array.isArray(pm.response.json()) ? pm.response.json() : pm.response.json().results;",
+                  "const casa = filasVivienda.find(f => f.codigo === \"A-01\" && f.terreno === Number(pm.environment.get(\"norte\")));",
                   "pm.test(\"Existe la vivienda en ese terreno\", function () { pm.expect(casa).to.exist; });",
                   "pm.environment.set(\"casa\", casa.id);",
-                  "const depto = pm.response.code === 200 && pm.response.json().find(f => f.codigo === \"S-02\" && f.terreno === Number(pm.environment.get(\"sur\")));",
+                  "const depto = pm.response.code === 200 && filasVivienda.find(f => f.codigo === \"S-02\" && f.terreno === Number(pm.environment.get(\"sur\")));",
                   "pm.test(\"El operador ve S-02 en Mirador Sur\", function () { pm.expect(depto && depto.id).to.be.a(\"number\"); });",
                   "if (depto) pm.environment.set(\"depto\", depto.id);"
                 ]
@@ -333,7 +335,7 @@
                 "value": "Bearer {{rubrica_kevin}}"
               }
             ],
-            "url": "{{baseUrl}}/api/personas/"
+            "url": "{{baseUrl}}/api/personas/?ordering=-id"
           },
           "event": [
             {
@@ -342,7 +344,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"El listado contiene el ID creado\", function () { pm.expect(pm.response.json().some(f => f.id === Number(pm.environment.get(\"temporal\")))).to.be.true; });"
+                  "pm.test(\"El listado contiene el ID creado\", function () { const r = pm.response.json(); pm.expect((Array.isArray(r) ? r : r.results).some(f => f.id === Number(pm.environment.get(\"temporal\")))).to.be.true; });"
                 ]
               }
             }
@@ -642,7 +644,7 @@
                 "value": "Bearer {{rubrica_kevin}}"
               }
             ],
-            "url": "{{baseUrl}}/api/terrenos/"
+            "url": "{{baseUrl}}/api/terrenos/?ordering=-id"
           },
           "event": [
             {
@@ -651,7 +653,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"El listado contiene el ID creado\", function () { pm.expect(pm.response.json().some(f => f.id === Number(pm.environment.get(\"temporal\")))).to.be.true; });"
+                  "pm.test(\"El listado contiene el ID creado\", function () { const r = pm.response.json(); pm.expect((Array.isArray(r) ? r : r.results).some(f => f.id === Number(pm.environment.get(\"temporal\")))).to.be.true; });"
                 ]
               }
             }
@@ -951,7 +953,7 @@
                 "value": "Bearer {{rubrica_kevin}}"
               }
             ],
-            "url": "{{baseUrl}}/api/viviendas/"
+            "url": "{{baseUrl}}/api/viviendas/?ordering=-id"
           },
           "event": [
             {
@@ -960,7 +962,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"El listado contiene el ID creado\", function () { pm.expect(pm.response.json().some(f => f.id === Number(pm.environment.get(\"temporal\")))).to.be.true; });"
+                  "pm.test(\"El listado contiene el ID creado\", function () { const r = pm.response.json(); pm.expect((Array.isArray(r) ? r : r.results).some(f => f.id === Number(pm.environment.get(\"temporal\")))).to.be.true; });"
                 ]
               }
             }
@@ -1260,7 +1262,7 @@
                 "value": "Bearer {{rubrica_kevin}}"
               }
             ],
-            "url": "{{baseUrl}}/api/puntos-acceso/"
+            "url": "{{baseUrl}}/api/puntos-acceso/?ordering=-id"
           },
           "event": [
             {
@@ -1269,7 +1271,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"El listado contiene el ID creado\", function () { pm.expect(pm.response.json().some(f => f.id === Number(pm.environment.get(\"temporal\")))).to.be.true; });"
+                  "pm.test(\"El listado contiene el ID creado\", function () { const r = pm.response.json(); pm.expect((Array.isArray(r) ? r : r.results).some(f => f.id === Number(pm.environment.get(\"temporal\")))).to.be.true; });"
                 ]
               }
             }
@@ -1888,7 +1890,8 @@
                 "exec": [
                   "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
                   "pm.test(\"Scarlett ve Parque Norte y Mirador Sur queda fuera de su alcance\", function () {",
-                  "  const ids = pm.response.json().map(t => t.id);",
+                  "  const r = pm.response.json();",
+                  "  const ids = (Array.isArray(r) ? r : r.results).map(t => t.id);",
                   "  pm.expect(ids).to.include(Number(pm.environment.get(\"norte\")));",
                   "  pm.expect(ids).to.not.include(Number(pm.environment.get(\"sur\")));",
                   "});"
@@ -1925,7 +1928,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"Solo se devuelve aula-scarlett\", function () { pm.expect(pm.response.json().map(p => p.codigo)).to.eql([\"aula-scarlett\"]); });"
+                  "pm.test(\"Solo se devuelve aula-scarlett\", function () { const r = pm.response.json(); pm.expect((Array.isArray(r) ? r : r.results).map(p => p.codigo)).to.eql([\"aula-scarlett\"]); });"
                 ]
               }
             }

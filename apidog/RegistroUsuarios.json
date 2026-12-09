@@ -372,7 +372,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
-                  "pm.test(\"La cuenta todavía no tiene viviendas asignadas\", function () { pm.expect(pm.response.json()).to.eql([]); });"
+                  "pm.test(\"La cuenta todavía no tiene viviendas asignadas\", function () { const r = pm.response.json(); pm.expect(Array.isArray(r) ? r : r.results).to.eql([]); });"
                 ]
               }
             }

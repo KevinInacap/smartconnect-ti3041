@@ -2,14 +2,150 @@ openapi: 3.0.3
 info:
   title: SmartConnect · API residencial
   version: 1.0.0
-  description: Catálogo, asignaciones y control de acceso. Horas ISO 8601.
+  description: Catálogo, asignaciones, invitaciones QR y control de acceso mediante
+    UID, móvil y QR.
 paths:
+  /api/accesos/invitacion/:
+    post:
+      operationId: accesos_invitacion_create
+      description: Canje público y atómico de una invitación QR de un solo uso con
+        control de concurrencia (`select_for_update`) y límite de tasa (throttling).
+      tags:
+      - accesos
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CanjeInvitacionRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CanjeInvitacionRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CanjeInvitacionRequest'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Intento QR registrado (permitido o denegado).
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Faltan parámetros obligatorios.
+        '404':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: El punto de acceso indicado no existe.
+        '429':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Demasiadas solicitudes de validación QR.
+  /api/accesos/invitacion/vigencia/:
+    post:
+      operationId: accesos_invitacion_vigencia_create
+      description: Consulta pública de vigencia de un código QR sin consumirlo ni
+        exponer datos personales.
+      tags:
+      - accesos
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VigenciaInvitacionRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/VigenciaInvitacionRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/VigenciaInvitacionRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Estado de vigencia del código QR.
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Código QR omitido o inválido.
+  /api/accesos/movil/:
+    post:
+      operationId: accesos_movil_create
+      description: Registra un intento de acceso móvil identificando siempre a la
+        persona desde el JWT.
+      tags:
+      - accesos
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccesoMovilRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AccesoMovilRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AccesoMovilRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Intento'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Datos inválidos.
+        '401':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: El token de acceso falta, expiró o es inválido.
+        '403':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Usuario sin ficha de Persona asociada.
+        '404':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: El punto de acceso no existe.
   /api/accesos/solicitudes/:
     post:
       operationId: accesos_solicitudes_create
-      description: Registra un intento de acceso identificando siempre a la persona
-        desde el usuario autenticado (o desde la credencial RFID si la cuenta es operadora).
-        Guarda tanto permitidos como denegados.
+      description: Endpoint compatible de solicitud de acceso (móvil/app y RFID operador).
       tags:
       - accesos
       requestBody:
@@ -60,12 +196,221 @@ paths:
                 type: object
                 additionalProperties: {}
           description: El punto de acceso indicado no existe.
+  /api/accesos/uid/:
+    post:
+      operationId: accesos_uid_create
+      description: Registra un intento de acceso mediante tarjeta/llavero UID desde
+        un lector físico simulado. Autenticado exclusivamente por cabecera `X-Lector-Token`
+        (no acepta JWT de residente).
+      tags:
+      - accesos
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccesoUIDRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AccesoUIDRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AccesoUIDRequest'
+        required: true
+      security:
+      - lectorTokenAuth: []
+      - {}
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Intento'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: UID o acceso inválido.
+        '401':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Falta o es inválido X-Lector-Token.
+        '403':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: El lector autenticado no corresponde al punto de acceso.
+        '404':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: El punto de acceso no existe.
+  /api/credenciales/:
+    get:
+      operationId: credenciales_list
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      tags:
+      - credenciales
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCredencialRFIDList'
+          description: ''
+    post:
+      operationId: credenciales_create
+      tags:
+      - credenciales
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CredencialRFIDRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CredencialRFIDRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CredencialRFIDRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CredencialRFID'
+          description: ''
+  /api/credenciales/{id}/:
+    get:
+      operationId: credenciales_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - credenciales
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CredencialRFID'
+          description: ''
+    put:
+      operationId: credenciales_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - credenciales
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CredencialRFIDRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CredencialRFIDRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CredencialRFIDRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CredencialRFID'
+          description: ''
+    patch:
+      operationId: credenciales_partial_update
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - credenciales
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCredencialRFIDRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedCredencialRFIDRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedCredencialRFIDRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CredencialRFID'
+          description: ''
+    delete:
+      operationId: credenciales_destroy
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - credenciales
+      security:
+      - jwtAuth: []
+      responses:
+        '204':
+          description: No response body
   /api/historial/:
     get:
       operationId: historial_list
       description: Consulta paginada (10 registros por página) del historial de intentos
-        de acceso. Aplica primero el alcance de permisos del usuario y luego los filtros
-        combinables.
+        de acceso con ordenamiento estable y filtros combinables.
       parameters:
       - in: query
         name: acceso
@@ -87,6 +432,29 @@ paths:
         schema:
           type: string
           format: date
+      - in: query
+        name: medio
+        schema:
+          enum:
+          - uid
+          - movil
+          - qr
+          - app
+          - rfid
+          type: string
+          minLength: 1
+        description: |-
+          * `uid` - UID
+          * `movil` - Móvil
+          * `qr` - QR
+          * `app` - App
+          * `rfid` - RFID
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
       - name: page
         required: false
         in: query
@@ -179,9 +547,293 @@ paths:
                 type: object
                 additionalProperties: {}
           description: El intento no existe o está fuera del alcance permitido.
+  /api/info/:
+    get:
+      operationId: info_retrieve
+      description: Información institucional pública del proyecto SmartConnect.
+      tags:
+      - info
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InfoProyecto'
+          description: ''
+  /api/invitaciones/:
+    get:
+      operationId: invitaciones_list
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
+      tags:
+      - invitaciones
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedInvitacionList'
+          description: ''
+    post:
+      operationId: invitaciones_create
+      description: Emite una invitación temporal QR aplicando automáticamente la duración
+        configurada en el terreno. Solo propietario_administrador con permiso activo
+        en ese acceso o administrador del terreno.
+      tags:
+      - invitaciones
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitacionCrearRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/InvitacionCrearRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/InvitacionCrearRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitacion'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Datos inválidos o intento de imponer duración manual.
+        '401':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: El token de acceso falta, expiró o es inválido.
+        '403':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Sin autoridad sobre el punto de acceso para invitar.
+  /api/invitaciones/{id}/:
+    get:
+      operationId: invitaciones_retrieve
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - invitaciones
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitacion'
+          description: ''
+  /api/invitaciones/{id}/duracion/:
+    patch:
+      operationId: invitaciones_duracion_partial_update
+      description: Ajusta la duración (5 a 1440 min) de una invitación vigente manteniendo
+        emitida_en y codigo_qr, y registra el cambio en AuditoriaDuracion. Exclusivo
+        del administrador del terreno.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - invitaciones
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedDuracionInvitacionRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedDuracionInvitacionRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedDuracionInvitacionRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitacion'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Invitación no vigente o duración fuera de límites.
+        '401':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: El token de acceso falta, expiró o es inválido.
+        '403':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Solo el administrador del terreno puede ajustar la duración.
+        '404':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: La invitación no existe.
+  /api/invitaciones/{id}/qr/:
+    get:
+      operationId: invitaciones_qr_retrieve
+      description: Genera y descarga la imagen PNG del código QR de la invitación.
+        Solo accesible para el solicitante y el administrador del terreno.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - invitaciones
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+          description: Imagen PNG con el código QR.
+        '401':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: El token de acceso falta, expiró o es inválido.
+        '403':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: No autorizado para descargar el QR de esta invitación.
+        '404':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: La invitación no existe.
+  /api/invitaciones/{id}/revocar/:
+    post:
+      operationId: invitaciones_revocar_create
+      description: Revoca una invitación vigente. Permitido únicamente para su solicitante
+        o el administrador del terreno.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - invitaciones
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitacion'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: La invitación ya fue utilizada o venció.
+        '401':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: El token de acceso falta, expiró o es inválido.
+        '403':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Sin permiso para revocar esta invitación.
+        '404':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: La invitación no existe.
   /api/personas/:
     get:
       operationId: personas_list
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
       tags:
       - personas
       security:
@@ -191,9 +843,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Persona'
+                $ref: '#/components/schemas/PaginatedPersonaList'
           description: ''
     post:
       operationId: personas_create
@@ -323,6 +973,19 @@ paths:
   /api/puntos-acceso/:
     get:
       operationId: puntos_acceso_list
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
       tags:
       - puntos-acceso
       security:
@@ -332,9 +995,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Punto'
+                $ref: '#/components/schemas/PaginatedPuntoList'
           description: ''
     post:
       operationId: puntos_acceso_create
@@ -464,6 +1125,19 @@ paths:
   /api/terrenos/:
     get:
       operationId: terrenos_list
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
       tags:
       - terrenos
       security:
@@ -473,9 +1147,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Terreno'
+                $ref: '#/components/schemas/PaginatedTerrenoList'
           description: ''
     post:
       operationId: terrenos_create
@@ -602,6 +1274,69 @@ paths:
       responses:
         '204':
           description: No response body
+  /api/terrenos/{id}/duracion-invitaciones/:
+    patch:
+      operationId: terrenos_duracion_invitaciones_partial_update
+      description: Actualiza la duración por defecto (5 a 1440 minutos) para futuras
+        invitaciones del terreno y deja registro en AuditoriaDuracion. Exclusivo del
+        administrador del terreno.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: string
+          pattern: ^[0-9]+$
+        required: true
+      tags:
+      - terrenos
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedDuracionTerrenoRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedDuracionTerrenoRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedDuracionTerrenoRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Terreno'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Duración fuera de rango o inválida.
+        '401':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: El token de acceso falta, expiró o es inválido.
+        '403':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: Solo el administrador de este terreno puede cambiar la duración.
+        '404':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: El terreno no existe.
   /api/token/:
     post:
       operationId: token_create
@@ -708,6 +1443,19 @@ paths:
   /api/viviendas/:
     get:
       operationId: viviendas_list
+      parameters:
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
       tags:
       - viviendas
       security:
@@ -717,9 +1465,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Vivienda'
+                $ref: '#/components/schemas/PaginatedViviendaList'
           description: ''
     post:
       operationId: viviendas_create
@@ -858,6 +1604,18 @@ paths:
           type: string
           pattern: ^[0-9]+$
         required: true
+      - name: ordering
+        required: false
+        in: query
+        description: Qué campo usar para ordenar los resultados.
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: Un número de página dentro del conjunto de resultados paginado.
+        schema:
+          type: integer
       tags:
       - viviendas
       security:
@@ -867,9 +1625,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Participacion'
+                $ref: '#/components/schemas/PaginatedParticipacionList'
           description: ''
         '401':
           content:
@@ -956,6 +1712,34 @@ paths:
           description: La persona ya está vinculada a la vivienda.
 components:
   schemas:
+    AccesoMovilRequest:
+      type: object
+      properties:
+        acceso:
+          type: integer
+          minimum: 1
+        punto:
+          type: integer
+          minimum: 1
+          writeOnly: true
+        cerca:
+          type: boolean
+    AccesoUIDRequest:
+      type: object
+      properties:
+        uid:
+          type: string
+          minLength: 1
+          maxLength: 128
+        acceso:
+          type: integer
+          minimum: 1
+        punto:
+          type: integer
+          minimum: 1
+          writeOnly: true
+      required:
+      - uid
     AsignacionRequest:
       type: object
       properties:
@@ -974,6 +1758,95 @@ components:
       description: |-
         * `arrendatario` - arrendatario
         * `conviviente` - conviviente
+    CanjeInvitacionRequest:
+      type: object
+      properties:
+        codigo_qr:
+          type: string
+          minLength: 1
+          maxLength: 200
+        acceso:
+          type: integer
+          minimum: 1
+        punto:
+          type: integer
+          minimum: 1
+          writeOnly: true
+      required:
+      - codigo_qr
+    CredencialRFID:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        uid:
+          type: string
+          maxLength: 64
+          minLength: 4
+        persona:
+          type: integer
+        estado:
+          $ref: '#/components/schemas/CredencialRFIDEstadoEnum'
+        creada_en:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - creada_en
+      - id
+      - persona
+      - uid
+    CredencialRFIDEstadoEnum:
+      enum:
+      - activa
+      - bloqueada
+      - inactiva
+      type: string
+      description: |-
+        * `activa` - Activa
+        * `bloqueada` - Bloqueada
+        * `inactiva` - Inactiva
+    CredencialRFIDRequest:
+      type: object
+      properties:
+        uid:
+          type: string
+          minLength: 4
+          maxLength: 64
+        persona:
+          type: integer
+        estado:
+          $ref: '#/components/schemas/CredencialRFIDEstadoEnum'
+      required:
+      - persona
+      - uid
+    InfoProyecto:
+      type: object
+      properties:
+        autor:
+          type: array
+          items:
+            type: string
+          readOnly: true
+        asignatura:
+          type: string
+          readOnly: true
+        proyecto:
+          type: string
+          readOnly: true
+        descripcion:
+          type: string
+          readOnly: true
+        version:
+          type: string
+          readOnly: true
+      required:
+      - asignatura
+      - autor
+      - descripcion
+      - proyecto
+      - version
     InicioSesionRequest:
       type: object
       properties:
@@ -1001,6 +1874,9 @@ components:
         punto:
           type: integer
           readOnly: true
+        acceso:
+          type: integer
+          readOnly: true
         terreno:
           type: integer
           readOnly: true
@@ -1008,6 +1884,17 @@ components:
           type: integer
           readOnly: true
           nullable: true
+        solicitante:
+          type: integer
+          readOnly: true
+          nullable: true
+        invitacion:
+          type: integer
+          readOnly: true
+          nullable: true
+        nombre_invitado:
+          type: string
+          readOnly: true
         medio:
           allOf:
           - $ref: '#/components/schemas/IntentoMedioEnum'
@@ -1026,24 +1913,142 @@ components:
           type: string
           readOnly: true
       required:
+      - acceso
       - fecha
       - huella
       - id
+      - invitacion
       - medio
       - motivo
+      - nombre_invitado
       - permitido
       - persona
       - punto
       - resultado
+      - solicitante
       - terreno
     IntentoMedioEnum:
       enum:
+      - uid
+      - movil
+      - qr
       - app
       - rfid
       type: string
       description: |-
+        * `uid` - UID
+        * `movil` - Móvil
+        * `qr` - QR
         * `app` - App
         * `rfid` - RFID
+    Invitacion:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        solicitante:
+          type: integer
+          readOnly: true
+        nombre_invitado:
+          type: string
+          readOnly: true
+        acceso:
+          type: integer
+          readOnly: true
+        duracion_minutos:
+          type: integer
+          readOnly: true
+        emitida_en:
+          type: string
+          format: date-time
+          readOnly: true
+        vence_en:
+          type: string
+          format: date-time
+          readOnly: true
+        estado:
+          allOf:
+          - $ref: '#/components/schemas/InvitacionEstadoEnum'
+          readOnly: true
+        usada_en:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        link_qr:
+          type: string
+          format: uri
+          readOnly: true
+        codigo_qr:
+          type: string
+          readOnly: true
+      required:
+      - acceso
+      - codigo_qr
+      - duracion_minutos
+      - emitida_en
+      - estado
+      - id
+      - link_qr
+      - nombre_invitado
+      - solicitante
+      - usada_en
+      - vence_en
+    InvitacionCrearRequest:
+      type: object
+      properties:
+        nombre_invitado:
+          type: string
+          minLength: 3
+          maxLength: 100
+        acceso:
+          type: integer
+        duracion_minutos:
+          type: integer
+          writeOnly: true
+        vence_en:
+          type: string
+          format: date-time
+          writeOnly: true
+      required:
+      - acceso
+      - nombre_invitado
+    InvitacionEstadoEnum:
+      enum:
+      - vigente
+      - utilizada
+      - revocada
+      - vencida
+      type: string
+      description: |-
+        * `vigente` - Vigente
+        * `utilizada` - Utilizada
+        * `revocada` - Revocada
+        * `vencida` - Vencida
+    PaginatedCredencialRFIDList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CredencialRFID'
     PaginatedIntentoList:
       type: object
       required:
@@ -1067,6 +2072,144 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Intento'
+    PaginatedInvitacionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invitacion'
+    PaginatedParticipacionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Participacion'
+    PaginatedPersonaList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Persona'
+    PaginatedPuntoList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Punto'
+    PaginatedTerrenoList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Terreno'
+    PaginatedViviendaList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Vivienda'
     Participacion:
       type: object
       properties:
@@ -1105,6 +2248,41 @@ components:
         * `propietario` - Propietario
         * `arrendatario` - Arrendatario
         * `conviviente` - Conviviente
+    PatchedCredencialRFIDRequest:
+      type: object
+      properties:
+        uid:
+          type: string
+          minLength: 4
+          maxLength: 64
+        persona:
+          type: integer
+        estado:
+          $ref: '#/components/schemas/CredencialRFIDEstadoEnum'
+    PatchedDuracionInvitacionRequest:
+      type: object
+      properties:
+        duracion_minutos:
+          type: integer
+          maximum: 1440
+          minimum: 5
+        duracion_invitacion_minutos:
+          type: integer
+          maximum: 1440
+          minimum: 5
+          writeOnly: true
+    PatchedDuracionTerrenoRequest:
+      type: object
+      properties:
+        duracion_invitacion_minutos:
+          type: integer
+          maximum: 1440
+          minimum: 5
+        duracion_minutos:
+          type: integer
+          maximum: 1440
+          minimum: 5
+          writeOnly: true
     PatchedPersonaRequest:
       type: object
       properties:
@@ -1115,7 +2293,7 @@ components:
           pattern: ^[-a-zA-Z0-9_]+$
         nombre:
           type: string
-          minLength: 1
+          minLength: 3
           maxLength: 100
     PatchedPuntoRequest:
       type: object
@@ -1128,7 +2306,7 @@ components:
           maxLength: 40
         nombre:
           type: string
-          minLength: 1
+          minLength: 3
           maxLength: 100
         activo:
           type: boolean
@@ -1143,10 +2321,15 @@ components:
           pattern: ^[-a-zA-Z0-9_]+$
         nombre:
           type: string
-          minLength: 1
+          minLength: 3
           maxLength: 100
         administrador:
           type: integer
+        duracion_invitacion_minutos:
+          type: integer
+          maximum: 1440
+          minimum: 5
+          default: 30
     PatchedViviendaRequest:
       type: object
       properties:
@@ -1171,6 +2354,7 @@ components:
         nombre:
           type: string
           maxLength: 100
+          minLength: 3
       required:
       - codigo
       - id
@@ -1185,7 +2369,7 @@ components:
           pattern: ^[-a-zA-Z0-9_]+$
         nombre:
           type: string
-          minLength: 1
+          minLength: 3
           maxLength: 100
       required:
       - codigo
@@ -1204,6 +2388,7 @@ components:
         nombre:
           type: string
           maxLength: 100
+          minLength: 3
         activo:
           type: boolean
           default: true
@@ -1223,7 +2408,7 @@ components:
           maxLength: 40
         nombre:
           type: string
-          minLength: 1
+          minLength: 3
           maxLength: 100
         activo:
           type: boolean
@@ -1279,10 +2464,14 @@ components:
       enum:
       - app
       - rfid
+      - movil
+      - uid
       type: string
       description: |-
         * `app` - app
         * `rfid` - rfid
+        * `movil` - movil
+        * `uid` - uid
     SolicitudRequest:
       type: object
       properties:
@@ -1317,8 +2506,14 @@ components:
         nombre:
           type: string
           maxLength: 100
+          minLength: 3
         administrador:
           type: integer
+        duracion_invitacion_minutos:
+          type: integer
+          maximum: 1440
+          minimum: 5
+          default: 30
       required:
       - administrador
       - codigo
@@ -1334,10 +2529,15 @@ components:
           pattern: ^[-a-zA-Z0-9_]+$
         nombre:
           type: string
-          minLength: 1
+          minLength: 3
           maxLength: 100
         administrador:
           type: integer
+        duracion_invitacion_minutos:
+          type: integer
+          maximum: 1440
+          minimum: 5
+          default: 30
       required:
       - administrador
       - codigo
@@ -1379,6 +2579,15 @@ components:
       required:
       - access
       - refresh
+    VigenciaInvitacionRequest:
+      type: object
+      properties:
+        codigo_qr:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required:
+      - codigo_qr
     Vivienda:
       type: object
       properties:
@@ -1390,6 +2599,7 @@ components:
         codigo:
           type: string
           maxLength: 40
+          minLength: 1
         tipo:
           $ref: '#/components/schemas/TipoEnum'
       required:
@@ -1417,3 +2627,8 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    lectorTokenAuth:
+      type: apiKey
+      in: header
+      name: X-Lector-Token
+      description: Token secreto del dispositivo lector vinculado al punto de acceso.
